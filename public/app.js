@@ -305,10 +305,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const rows = leads.map(lead => `
-      <tr class="lead-row" data-lead-id="${lead.id}">
+      <tr class="lead-row" data-lead-id="${escapeHtml(String(lead.id))}">
         <td>${escapeHtml(lead.name || 'Anonymous')}</td>
         <td>${escapeHtml(lead.email || '—')}</td>
-        <td><span class="status-pill ${lead.status}">${lead.status}</span></td>
+        <td><span class="status-pill ${escapeHtml(lead.status)}">${escapeHtml(lead.status)}</span></td>
         <td>${new Date(lead.created_at).toLocaleString()}</td>
       </tr>
     `).join('');
@@ -349,19 +349,19 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const rows = leads.map(lead => `
-      <tr class="lead-row" data-lead-id="${lead.id}">
+      <tr class="lead-row" data-lead-id="${escapeHtml(String(lead.id))}">
         <td>${escapeHtml(lead.name || 'Anonymous')}</td>
         <td>${escapeHtml(lead.email || '—')}</td>
-        <td><span class="status-pill ${lead.status}">${lead.status}</span></td>
+        <td><span class="status-pill ${escapeHtml(lead.status)}">${escapeHtml(lead.status)}</span></td>
         <td>${new Date(lead.created_at).toLocaleDateString()}</td>
         <td>
-          <button class="btn-icon expand-lead" data-lead-id="${lead.id}">View Chat</button>
-          ${lead.status === 'booked' ? `<button class="btn-icon mark-missed" data-lead-id="${lead.id}">Missed?</button>` : ''}
-          <button class="btn-icon btn-danger delete-lead" data-lead-id="${lead.id}">Delete</button>
+          <button class="btn-icon expand-lead" data-lead-id="${escapeHtml(String(lead.id))}">View Chat</button>
+          ${lead.status === 'booked' ? `<button class="btn-icon mark-missed" data-lead-id="${escapeHtml(String(lead.id))}">Missed?</button>` : ''}
+          <button class="btn-icon btn-danger delete-lead" data-lead-id="${escapeHtml(String(lead.id))}">Delete</button>
         </td>
       </tr>
-      <tr class="chat-history-row hidden" id="chat-${lead.id}">
-        <td colspan="5"><div class="chat-history-panel" id="history-${lead.id}">Loading...</div></td>
+      <tr class="chat-history-row hidden" id="chat-${escapeHtml(String(lead.id))}">
+        <td colspan="5"><div class="chat-history-panel" id="history-${escapeHtml(String(lead.id))}">Loading...</div></td>
       </tr>
     `).join('');
 
@@ -391,7 +391,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const res = await fetch(`${API_BASE}/api/leads/${id}/history`);
           const msgs = await res.json();
           panel.innerHTML = msgs.length
-            ? msgs.map(m => `<div class="history-msg ${m.sender}"><strong>${m.sender}:</strong> ${escapeHtml(m.message)}</div>`).join('')
+            ? msgs.map(m => `<div class="history-msg ${escapeHtml(m.sender)}"><strong>${escapeHtml(m.sender)}:</strong> ${escapeHtml(m.message)}</div>`).join('')
             : '<em style="color: var(--text-muted)">No messages yet.</em>';
         } catch (err) {
           panel.innerHTML = '<em style="color: hsl(0,70%,60%)">Failed to load chat history.</em>';

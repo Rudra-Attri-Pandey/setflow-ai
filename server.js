@@ -13,7 +13,14 @@ const db = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const JWT_SECRET = process.env.JWT_SECRET || 'setflow_ai_jwt_secret_2026';
+const JWT_SECRET = process.env.JWT_SECRET;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+
+// SECURITY: refuse to boot with weak/insecure default secrets.
+if (!JWT_SECRET || !ADMIN_PASSWORD) {
+  console.error('[Security] FATAL: JWT_SECRET and ADMIN_PASSWORD environment variables must be set. Refusing to start.');
+  process.exit(1);
+}
 
 // Serve Static Assets from public/
 app.use(express.static(path.join(__dirname, 'public')));
@@ -67,11 +74,15 @@ const chatLimiter = rateLimit({
 });
 
 const anthropic = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY || 'test',
+  apiKey: process.env.ANTHROPIC_API_KEY,
   baseURL: process.env.ANTHROPIC_BASE_URL || undefined,
 });
 
-app.use(cors());
+if (!process.env.ANTHROPIC_API_KEY) {
+  console.warn('[Security] WARNING: ANTHROPIC_API_KEY is not set. /api/chat will return 503 until it is configured.');
+}
+
+app.use(cors({ origin: (process.env.CORS_ORIGINS || 'http://localhost:3005').split(',') }));
 app.use(express.json());
 
 // Public routes (Lead capture and chat widget)
@@ -94,7 +105,7 @@ function requireAuth(req, res, next) {
   } else {
     // Basic Auth fallback for legacy admin compatibility
     const basic = basicAuth({
-      users: { [process.env.ADMIN_USERNAME || 'admin']: process.env.ADMIN_PASSWORD || 'admin' },
+      users: { [process.env.ADMIN_USERNAME || 'admin']: ADMIN_PASSWORD },
       challenge: false,
       unauthorizedResponse: 'Unauthorized: Admin Credentials Required'
     });
@@ -168,6 +179,14 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     return res.status(400).json({ error: 'message and leadId are required' });
   }
 
+  if (typeof message !== 'string' || message.length > 8000) {
+    return res.status(400).json({ error: 'message must be a string of at most 8000 characters' });
+  }
+
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return res.status(503).json({ error: 'AI service is not configured. Set ANTHROPIC_API_KEY.' });
+  }
+
   let lead = db.getLead(leadId);
   if (!lead) {
     return res.status(404).json({ error: 'Lead not found' });
@@ -228,13 +247,16 @@ app.post('/api/leads', (req, res) => {
   if (!name || !email) {
     return res.status(400).json({ error: 'name and email are required' });
   }
+  if (typeof name !== 'string' || typeof email !== 'string' || name.length > 500 || email.length > 500) {
+    return res.status(400).json({ error: 'name and email must be strings of at most 500 characters' });
+  }
   const leadId = db.createLead(name, email);
   res.json({ leadId });
 });
 
 // --- Protected Admin & Management Routes ---
 
-app.get('/api/leads', (req, res) => {
+app.get('/api/leads', requireAuth, (req, res) => {
   const { status } = req.query;
   if (status) {
     res.json(db.getLeadsByStatus(status));
@@ -243,7 +265,7 @@ app.get('/api/leads', (req, res) => {
   }
 });
 
-app.get('/api/appointments/history', (req, res) => {
+app.get('/api/appointments/history', requireAuth, (req, res) => {
   try {
     const leads = db.getAllLeads();
     const history = leads.filter(l => l.status === 'booked' || l.status === 'missed');
@@ -253,7 +275,7 @@ app.get('/api/appointments/history', (req, res) => {
   }
 });
 
-app.get('/api/appointments/export', (req, res) => {
+app.get('/api/appointments/export', requireAuth, (req, res) => {
   try {
     const leads = db.getAllLeads();
     const bookedLeads = leads.filter(l => l.status === 'booked' || l.status === 'qualified');
@@ -274,19 +296,19 @@ app.get('/api/appointments/export', (req, res) => {
   }
 });
 
-app.get('/api/leads/:id', (req, res) => {
+app.get('/api/leads/:id', requireAuth, (req, res) => {
   const lead = db.getLead(req.params.id);
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
   res.json(lead);
 });
 
-app.get('/api/leads/:id/history', (req, res) => {
+app.get('/api/leads/:id/history', requireAuth, (req, res) => {
   const lead = db.getLead(req.params.id);
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
   res.json(db.getChatHistory(req.params.id));
 });
 
-app.put('/api/leads/:id/status', (req, res) => {
+app.put('/api/leads/:id/status', requireAuth, (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
   const lead = db.getLead(id);
@@ -300,29 +322,35 @@ app.put('/api/leads/:id/status', (req, res) => {
   res.json({ success: true, lead: db.getLead(id) });
 });
 
-app.delete('/api/leads/:id', (req, res) => {
+app.delete('/api/leads/:id', requireAuth, (req, res) => {
   const lead = db.getLead(req.params.id);
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
   db.deleteLead(req.params.id);
   res.json({ success: true, message: 'Lead deleted successfully' });
 });
 
-app.get('/api/stats', (req, res) => {
+app.get('/api/stats', requireAuth, (req, res) => {
   res.json(db.getStats());
 });
 
-app.get('/api/bookings', (req, res) => {
+app.get('/api/bookings', requireAuth, (req, res) => {
   res.json(db.getRecentBookings(10));
 });
 
-app.get('/api/config', (req, res) => {
+app.get('/api/config', requireAuth, (req, res) => {
   res.json(db.getAllConfig());
 });
 
-app.put('/api/config', (req, res) => {
+app.put('/api/config', requireAuth, (req, res) => {
   const { key, value } = req.body;
   if (!key || value === undefined) {
     return res.status(400).json({ error: 'key and value are required' });
+  }
+  if (typeof key !== 'string' || key.length > 256) {
+    return res.status(400).json({ error: 'key must be a string of at most 256 characters' });
+  }
+  if (typeof value === 'string' && value.length > 8000) {
+    return res.status(400).json({ error: 'value must be at most 8000 characters' });
   }
   db.setConfig(key, value);
   res.json({ success: true, key, value });

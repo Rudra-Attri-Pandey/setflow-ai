@@ -3,3 +3,11 @@ node_modules/
 appointment_setter.db
 
 .vercel
+
+# deploy hygiene (auto-added)
+.env.local
+data/
+*.db
+*.sqlite3
+*.log
+__pycache__/
