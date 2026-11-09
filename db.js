@@ -1,11 +1,20 @@
-const initSqlJs = require('sql.js');
 const fs = require('fs');
 const path = require('path');
 const { v4: uuidv4 } = require('uuid');
+const { sbConfigured, sbInsert, sbList, sbGet, sbUpdate, sbRequest } = require('./supabase');
 
 const isVercel = process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION;
 const DB_DIR = isVercel ? '/tmp' : __dirname;
 const DB_PATH = process.env.DATABASE_PATH || path.join(DB_DIR, 'appointment_setter.db');
+
+// Supabase PostgREST table names (dual-mode: used only when sbConfigured())
+const T = {
+  users: 'setflow_users',
+  leads: 'setflow_leads',
+  chat: 'setflow_chat_history',
+  config: 'setflow_config',
+  webhooks: 'setflow_webhook_events'
+};
 
 let db = null;
 let initPromise = null;
@@ -30,6 +39,19 @@ const defaults = {
   admin_email: 'admin@setflow.ai'
 };
 
+// Legacy TEXT-JSON columns may come back as strings from old rows; parse-if-string.
+function maybeParseJson(v) {
+  if (typeof v === 'string') {
+    try { return JSON.parse(v); } catch (_) { return v; }
+  }
+  return v;
+}
+
+// Which store is active for this process.
+function storeMode() {
+  return sbConfigured() ? 'supabase' : 'sqlite';
+}
+
 function saveDb() {
   if (!db) return;
   try {
@@ -41,11 +63,32 @@ function saveDb() {
 }
 
 async function initDb() {
+  if (sbConfigured()) {
+    // Supabase mode: tables already exist remotely; seed default config keys once.
+    if (!initPromise) {
+      initPromise = (async () => {
+        try {
+          const rows = await sbList(T.config);
+          const have = new Set(rows.map(r => r.key));
+          for (const [key, value] of Object.entries(defaults)) {
+            if (!have.has(key)) {
+              try { await sbInsert(T.config, { key, value }); } catch (e) {}
+            }
+          }
+        } catch (err) {
+          console.error('[DB] Supabase init warning:', err.message);
+        }
+      })();
+    }
+    return initPromise;
+  }
+
   if (db) return db;
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
     try {
+      const initSqlJs = require('sql.js');
       const SQL = await initSqlJs();
 
       if (fs.existsSync(DB_PATH)) {
@@ -161,8 +204,13 @@ function getAll(sql, params = []) {
 
 module.exports = {
   initDb,
+  storeMode,
 
-  createLead(name, email) {
+  async createLead(name, email) {
+    if (sbConfigured()) {
+      const row = await sbInsert(T.leads, { name: name || null, email: email || null });
+      return row ? row.id : uuidv4();
+    }
     const id = uuidv4();
     if (!db) return id;
     try {
@@ -172,11 +220,16 @@ module.exports = {
     return id;
   },
 
-  getLead(id) {
+  async getLead(id) {
+    if (sbConfigured()) return (await sbGet(T.leads, id)) || null;
     return getOne('SELECT * FROM leads WHERE id = ?', [id]);
   },
 
-  updateLeadStatus(id, status) {
+  async updateLeadStatus(id, status) {
+    if (sbConfigured()) {
+      await sbUpdate(T.leads, id, { status });
+      return;
+    }
     if (!db) return;
     try {
       db.run('UPDATE leads SET status = ? WHERE id = ?', [status, id]);
@@ -184,7 +237,14 @@ module.exports = {
     } catch (e) {}
   },
 
-  updateLeadInfo(id, { name, email }) {
+  async updateLeadInfo(id, { name, email }) {
+    if (sbConfigured()) {
+      const patch = {};
+      if (name) patch.name = name;
+      if (email) patch.email = email;
+      if (Object.keys(patch).length > 0) await sbUpdate(T.leads, id, patch);
+      return;
+    }
     if (!db) return;
     try {
       if (name) { db.run('UPDATE leads SET name = ? WHERE id = ?', [name, id]); }
@@ -193,11 +253,16 @@ module.exports = {
     } catch (e) {}
   },
 
-  getAllLeads() {
+  async getAllLeads() {
+    if (sbConfigured()) return sbList(T.leads, { order: 'created_at.desc,id.asc' });
     return getAll('SELECT * FROM leads ORDER BY created_at DESC');
   },
 
-  addChatMessage(leadId, sender, message) {
+  async addChatMessage(leadId, sender, message) {
+    if (sbConfigured()) {
+      await sbInsert(T.chat, { lead_id: leadId, sender, message });
+      return;
+    }
     if (!db) return;
     try {
       db.run('INSERT INTO chat_history (lead_id, sender, message) VALUES (?, ?, ?)', [leadId, sender, message]);
@@ -205,16 +270,32 @@ module.exports = {
     } catch (e) {}
   },
 
-  getChatHistory(leadId) {
+  async getChatHistory(leadId) {
+    if (sbConfigured()) {
+      return sbList(T.chat, { filter: { lead_id: `eq.${leadId}` }, order: 'created_at.asc,id.asc' });
+    }
     return getAll('SELECT * FROM chat_history WHERE lead_id = ? ORDER BY created_at ASC', [leadId]);
   },
 
-  getConfig(key) {
+  async getConfig(key) {
+    if (sbConfigured()) {
+      const rows = await sbList(T.config, { filter: { key: `eq.${key}` }, limit: 1 });
+      return rows[0] ? rows[0].value : null;
+    }
     const row = getOne('SELECT value FROM config WHERE key = ?', [key]);
     return row ? row.value : null;
   },
 
-  setConfig(key, value) {
+  async setConfig(key, value) {
+    if (sbConfigured()) {
+      const rows = await sbList(T.config, { filter: { key: `eq.${key}` }, limit: 1 });
+      if (rows[0]) {
+        await sbRequest(T.config, { method: 'PATCH', params: { key: `eq.${key}` }, body: { value } });
+      } else {
+        await sbInsert(T.config, { key, value });
+      }
+      return;
+    }
     if (!db) return;
     try {
       db.run('INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)', [key, value]);
@@ -222,12 +303,24 @@ module.exports = {
     } catch (e) {}
   },
 
-  getAllConfig() {
+  async getAllConfig() {
+    if (sbConfigured()) {
+      const rows = await sbList(T.config);
+      return Object.fromEntries(rows.map(r => [r.key, r.value]));
+    }
     const rows = getAll('SELECT * FROM config');
     return Object.fromEntries(rows.map(r => [r.key, r.value]));
   },
 
-  getStats() {
+  async getStats() {
+    if (sbConfigured()) {
+      const leads = await sbList(T.leads);
+      return {
+        totalLeads: leads.length,
+        qualified: leads.filter(l => l.status === 'qualified').length,
+        booked: leads.filter(l => l.status === 'booked').length
+      };
+    }
     const totalLeadsRow = getOne('SELECT COUNT(*) as count FROM leads');
     const qualifiedRow = getOne("SELECT COUNT(*) as count FROM leads WHERE status = 'qualified'");
     const bookedRow = getOne("SELECT COUNT(*) as count FROM leads WHERE status = 'booked'");
@@ -238,7 +331,11 @@ module.exports = {
     };
   },
 
-  getRecentBookings(limit = 5) {
+  async getRecentBookings(limit = 5) {
+    if (sbConfigured()) {
+      const rows = await sbList(T.leads, { filter: { status: 'eq.booked' }, order: 'created_at.desc,id.asc', limit });
+      return rows.map(r => ({ name: r.name, email: r.email, created_at: r.created_at }));
+    }
     return getAll(`
       SELECT l.name, l.email, l.created_at
       FROM leads l
@@ -248,7 +345,12 @@ module.exports = {
     `, [limit]);
   },
 
-  deleteLead(id) {
+  async deleteLead(id) {
+    if (sbConfigured()) {
+      await sbRequest(T.chat, { method: 'DELETE', params: { lead_id: `eq.${id}` } });
+      await sbRequest(T.leads, { method: 'DELETE', params: { id: `eq.${id}` } });
+      return;
+    }
     if (!db) return;
     try {
       db.run('DELETE FROM chat_history WHERE lead_id = ?', [id]);
@@ -257,11 +359,23 @@ module.exports = {
     } catch (e) {}
   },
 
-  getLeadsByStatus(status) {
+  async getLeadsByStatus(status) {
+    if (sbConfigured()) {
+      return sbList(T.leads, { filter: { status: `eq.${status}` }, order: 'created_at.desc,id.asc' });
+    }
     return getAll('SELECT * FROM leads WHERE status = ? ORDER BY created_at DESC', [status]);
   },
 
-  insertWebhookEvent(eventType, payloadStr, matchedLeadId) {
+  async insertWebhookEvent(eventType, payloadStr, matchedLeadId) {
+    if (sbConfigured()) {
+      // payload is jsonb: store the JSON object itself (parse legacy stringified payloads)
+      await sbInsert(T.webhooks, {
+        event_type: eventType,
+        payload: maybeParseJson(payloadStr),
+        matched_lead_id: matchedLeadId || null
+      });
+      return;
+    }
     if (!db) return;
     try {
       db.run('INSERT INTO webhook_events (event_type, payload, matched_lead_id) VALUES (?, ?, ?)',
@@ -270,16 +384,28 @@ module.exports = {
     } catch (e) {}
   },
 
-  getRecentWebhookEvents(limit = 20) {
+  async getRecentWebhookEvents(limit = 20) {
+    if (sbConfigured()) {
+      const rows = await sbList(T.webhooks, { order: 'received_at.desc,id.asc', limit });
+      return rows.map(r => ({ ...r, payload: maybeParseJson(r.payload) }));
+    }
     return getAll('SELECT * FROM webhook_events ORDER BY received_at DESC LIMIT ?', [limit]);
   },
 
-  getLastWebhookTimestamp() {
+  async getLastWebhookTimestamp() {
+    if (sbConfigured()) {
+      const rows = await sbList(T.webhooks, { order: 'received_at.desc,id.asc', limit: 1 });
+      return rows[0] ? rows[0].received_at : null;
+    }
     const row = getOne('SELECT received_at FROM webhook_events ORDER BY received_at DESC LIMIT 1');
     return row ? row.received_at : null;
   },
 
-  createUser(name, email, passwordHash) {
+  async createUser(name, email, passwordHash) {
+    if (sbConfigured()) {
+      const row = await sbInsert(T.users, { name, email: email.toLowerCase(), password_hash: passwordHash });
+      return { id: row.id, name: row.name, email: row.email };
+    }
     const id = uuidv4();
     if (!db) return { id, name, email: email.toLowerCase() };
     try {
@@ -292,11 +418,20 @@ module.exports = {
     return { id, name, email: email.toLowerCase() };
   },
 
-  findUserByEmail(email) {
+  async findUserByEmail(email) {
+    if (sbConfigured()) {
+      const rows = await sbList(T.users, { filter: { email: `eq.${email.toLowerCase()}` }, limit: 1 });
+      return rows[0] || null;
+    }
     return getOne('SELECT * FROM users WHERE email = ?', [email.toLowerCase()]);
   },
 
-  findUserById(id) {
+  async findUserById(id) {
+    if (sbConfigured()) {
+      const rows = await sbList(T.users, { filter: { id: `eq.${id}` }, limit: 1 });
+      const u = rows[0];
+      return u ? { id: u.id, name: u.name, email: u.email, created_at: u.created_at } : null;
+    }
     return getOne('SELECT id, name, email, created_at FROM users WHERE id = ?', [id]);
   }
 };

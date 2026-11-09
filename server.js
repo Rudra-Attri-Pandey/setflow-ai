@@ -16,6 +16,15 @@ const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 
+// Wrap async route handlers: Express 4 does not catch rejected promises.
+const aw = (fn) => (req, res, next) => {
+  Promise.resolve(fn(req, res, next)).catch((err) => {
+    console.error('[Server] Route error:', err.message);
+    if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+    else next(err);
+  });
+};
+
 // SECURITY: refuse to boot with weak/insecure default secrets.
 if (!JWT_SECRET || !ADMIN_PASSWORD) {
   console.error('[Security] FATAL: JWT_SECRET and ADMIN_PASSWORD environment variables must be set. Refusing to start.');
@@ -41,6 +50,11 @@ app.get('/app.js', (req, res) => {
 
 app.get('/logo.jpg', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'logo.jpg'));
+});
+
+// Health + active store indicator (supabase | sqlite)
+app.get('/health', (req, res) => {
+  res.json({ ok: true, store: db.storeMode() });
 });
 
 // Safe Async DB Middleware for Serverless
@@ -121,14 +135,14 @@ app.post('/api/auth/register', async (req, res) => {
       return res.status(400).json({ error: 'Name, email, and password are required' });
     }
 
-    const existing = db.findUserByEmail(email);
+    const existing = await db.findUserByEmail(email);
     if (existing) {
       return res.status(400).json({ error: 'User with this email already exists' });
     }
 
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
-    const user = db.createUser(name, email, passwordHash);
+    const user = await db.createUser(name, email, passwordHash);
 
     const token = jwt.sign({ id: user.id, email: user.email, name: user.name }, JWT_SECRET, { expiresIn: '7d' });
     res.json({ token, user });
@@ -145,7 +159,7 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
-    const user = db.findUserByEmail(email);
+    const user = await db.findUserByEmail(email);
     if (!user) {
       return res.status(400).json({ error: 'Invalid email or password' });
     }
@@ -163,16 +177,16 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
-app.get('/api/auth/me', requireAuth, (req, res) => {
+app.get('/api/auth/me', requireAuth, aw(async (req, res) => {
   if (req.user) {
-    const user = db.findUserById(req.user.id);
+    const user = await db.findUserById(req.user.id);
     return res.json({ user });
   }
   res.json({ user: { id: 'admin', name: 'Admin User', email: 'admin@setflow.ai' } });
-});
+}));
 
 // --- Chat Endpoint (Public, strictly rate-limited) ---
-app.post('/api/chat', chatLimiter, async (req, res) => {
+app.post('/api/chat', chatLimiter, aw(async (req, res) => {
   const { message, leadId } = req.body;
 
   if (!message || !leadId) {
@@ -187,17 +201,17 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     return res.status(503).json({ error: 'AI service is not configured. Set ANTHROPIC_API_KEY.' });
   }
 
-  let lead = db.getLead(leadId);
+  const lead = await db.getLead(leadId);
   if (!lead) {
     return res.status(404).json({ error: 'Lead not found' });
   }
 
-  db.addChatMessage(leadId, 'user', message);
+  await db.addChatMessage(leadId, 'user', message);
 
-  const history = db.getChatHistory(leadId);
-  const systemPrompt = db.getConfig('system_prompt');
-  const calendarLink = db.getConfig('calendar_link');
-  const companyName = db.getConfig('company_name');
+  const history = await db.getChatHistory(leadId);
+  const systemPrompt = await db.getConfig('system_prompt');
+  const calendarLink = await db.getConfig('calendar_link');
+  const companyName = await db.getConfig('company_name');
 
   const fullSystemPrompt = `${systemPrompt}\n\nCalendar booking link: ${calendarLink}\nCompany: ${companyName}\n\nCurrent lead status: ${lead.status}`;
 
@@ -217,32 +231,32 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     const textBlock = response.content.find(block => block.type === 'text');
     const reply = textBlock ? textBlock.text : '';
 
-    db.addChatMessage(leadId, 'assistant', reply);
+    await db.addChatMessage(leadId, 'assistant', reply);
 
     let action = null;
     if (reply.includes('[ACTION_BOOK_MEETING]')) {
-      db.updateLeadStatus(leadId, 'booked');
+      await db.updateLeadStatus(leadId, 'booked');
       action = 'booked';
     } else if (lead.status === 'unqualified') {
       const qualifySignals = ['schedule', 'book', 'call', 'meeting', 'interested', 'yes'];
       if (qualifySignals.some(s => message.toLowerCase().includes(s))) {
-        db.updateLeadStatus(leadId, 'qualified');
+        await db.updateLeadStatus(leadId, 'qualified');
         action = 'qualified';
       }
     }
 
     const cleanReply = reply.replace('[ACTION_BOOK_MEETING]', '').trim();
-    const stats = db.getStats();
+    const stats = await db.getStats();
 
     res.json({ reply: cleanReply, action, stats });
   } catch (err) {
     console.error('Claude API error:', err.message);
     res.status(500).json({ error: 'Failed to get AI response. Check your API key.' });
   }
-});
+}));
 
 // --- Lead Management (Public creation for widget) ---
-app.post('/api/leads', (req, res) => {
+app.post('/api/leads', aw(async (req, res) => {
   const { name, email } = req.body;
   if (!name || !email) {
     return res.status(400).json({ error: 'name and email are required' });
@@ -250,98 +264,89 @@ app.post('/api/leads', (req, res) => {
   if (typeof name !== 'string' || typeof email !== 'string' || name.length > 500 || email.length > 500) {
     return res.status(400).json({ error: 'name and email must be strings of at most 500 characters' });
   }
-  const leadId = db.createLead(name, email);
+  const leadId = await db.createLead(name, email);
   res.json({ leadId });
-});
+}));
 
 // --- Protected Admin & Management Routes ---
 
-app.get('/api/leads', requireAuth, (req, res) => {
+app.get('/api/leads', requireAuth, aw(async (req, res) => {
   const { status } = req.query;
   if (status) {
-    res.json(db.getLeadsByStatus(status));
+    res.json(await db.getLeadsByStatus(status));
   } else {
-    res.json(db.getAllLeads());
+    res.json(await db.getAllLeads());
   }
-});
+}));
 
-app.get('/api/appointments/history', requireAuth, (req, res) => {
-  try {
-    const leads = db.getAllLeads();
-    const history = leads.filter(l => l.status === 'booked' || l.status === 'missed');
-    res.json(history);
-  } catch (error) {
-    res.status(500).json({ error: 'Failed to fetch appointment history' });
-  }
-});
+app.get('/api/appointments/history', requireAuth, aw(async (req, res) => {
+  const leads = await db.getAllLeads();
+  const history = leads.filter(l => l.status === 'booked' || l.status === 'missed');
+  res.json(history);
+}));
 
-app.get('/api/appointments/export', requireAuth, (req, res) => {
-  try {
-    const leads = db.getAllLeads();
-    const bookedLeads = leads.filter(l => l.status === 'booked' || l.status === 'qualified');
+app.get('/api/appointments/export', requireAuth, aw(async (req, res) => {
+  const leads = await db.getAllLeads();
+  const bookedLeads = leads.filter(l => l.status === 'booked' || l.status === 'qualified');
 
-    let csvStr = "ID,Name,Email,Status,Created At,Last Updated\n";
-    bookedLeads.forEach(lead => {
-      const safeName = (lead.name || '').replace(/,/g, '');
-      const safeEmail = (lead.email || '').replace(/,/g, '');
-      csvStr += `${lead.id},${safeName},${safeEmail},${lead.status},${lead.created_at},${lead.updated_at}\n`;
-    });
+  let csvStr = "ID,Name,Email,Status,Created At,Last Updated\n";
+  bookedLeads.forEach(lead => {
+    const safeName = (lead.name || '').replace(/,/g, '');
+    const safeEmail = (lead.email || '').replace(/,/g, '');
+    csvStr += `${lead.id},${safeName},${safeEmail},${lead.status},${lead.created_at},${lead.updated_at}\n`;
+  });
 
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename=appointment_records.csv');
-    res.status(200).send(csvStr);
-  } catch (error) {
-    console.error('Export Error:', error);
-    res.status(500).json({ error: 'Failed to export appointments' });
-  }
-});
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename=appointment_records.csv');
+  res.status(200).send(csvStr);
+}));
 
-app.get('/api/leads/:id', requireAuth, (req, res) => {
-  const lead = db.getLead(req.params.id);
+app.get('/api/leads/:id', requireAuth, aw(async (req, res) => {
+  const lead = await db.getLead(req.params.id);
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
   res.json(lead);
-});
+}));
 
-app.get('/api/leads/:id/history', requireAuth, (req, res) => {
-  const lead = db.getLead(req.params.id);
+app.get('/api/leads/:id/history', requireAuth, aw(async (req, res) => {
+  const lead = await db.getLead(req.params.id);
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
-  res.json(db.getChatHistory(req.params.id));
-});
+  res.json(await db.getChatHistory(req.params.id));
+}));
 
-app.put('/api/leads/:id/status', requireAuth, (req, res) => {
+app.put('/api/leads/:id/status', requireAuth, aw(async (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
-  const lead = db.getLead(id);
+  const lead = await db.getLead(id);
 
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
   if (!['unqualified', 'qualified', 'booked', 'missed'].includes(status)) {
     return res.status(400).json({ error: 'Invalid status' });
   }
 
-  db.updateLeadStatus(id, status);
-  res.json({ success: true, lead: db.getLead(id) });
-});
+  await db.updateLeadStatus(id, status);
+  res.json({ success: true, lead: await db.getLead(id) });
+}));
 
-app.delete('/api/leads/:id', requireAuth, (req, res) => {
-  const lead = db.getLead(req.params.id);
+app.delete('/api/leads/:id', requireAuth, aw(async (req, res) => {
+  const lead = await db.getLead(req.params.id);
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
-  db.deleteLead(req.params.id);
+  await db.deleteLead(req.params.id);
   res.json({ success: true, message: 'Lead deleted successfully' });
-});
+}));
 
-app.get('/api/stats', requireAuth, (req, res) => {
-  res.json(db.getStats());
-});
+app.get('/api/stats', requireAuth, aw(async (req, res) => {
+  res.json(await db.getStats());
+}));
 
-app.get('/api/bookings', requireAuth, (req, res) => {
-  res.json(db.getRecentBookings(10));
-});
+app.get('/api/bookings', requireAuth, aw(async (req, res) => {
+  res.json(await db.getRecentBookings(10));
+}));
 
-app.get('/api/config', requireAuth, (req, res) => {
-  res.json(db.getAllConfig());
-});
+app.get('/api/config', requireAuth, aw(async (req, res) => {
+  res.json(await db.getAllConfig());
+}));
 
-app.put('/api/config', requireAuth, (req, res) => {
+app.put('/api/config', requireAuth, aw(async (req, res) => {
   const { key, value } = req.body;
   if (!key || value === undefined) {
     return res.status(400).json({ error: 'key and value are required' });
@@ -352,14 +357,14 @@ app.put('/api/config', requireAuth, (req, res) => {
   if (typeof value === 'string' && value.length > 8000) {
     return res.status(400).json({ error: 'value must be at most 8000 characters' });
   }
-  db.setConfig(key, value);
+  await db.setConfig(key, value);
   res.json({ success: true, key, value });
-});
+}));
 
 if (require.main === module) {
   app.listen(PORT, () => {
     console.log(`🚀 SetFlow AI Server running on port ${PORT}`);
-    console.log(`🛡️ JWT Auth & SQLite Persistence Active`);
+    console.log(`🛡️ JWT Auth Active | 💾 Store: ${db.storeMode() === 'supabase' ? 'Supabase PostgREST' : 'local SQLite (dev)'}`);
   });
 }
 
