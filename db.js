@@ -52,6 +52,14 @@ function storeMode() {
   return sbConfigured() ? 'supabase' : 'sqlite';
 }
 
+// Degraded-mode visibility: name the store actually serving requests.
+// 'supabase' when PostgREST is configured, 'sqlite-wasm' when the in-process
+// sql.js database initialized, 'unavailable' if initialization failed.
+function storageTier() {
+  if (sbConfigured()) return 'supabase';
+  return db ? 'sqlite-wasm' : 'unavailable';
+}
+
 function saveDb() {
   if (!db) return;
   try {
@@ -205,6 +213,7 @@ function getAll(sql, params = []) {
 module.exports = {
   initDb,
   storeMode,
+  storageTier,
 
   async createLead(name, email) {
     if (sbConfigured()) {

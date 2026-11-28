@@ -99,6 +99,14 @@ if (!process.env.ANTHROPIC_API_KEY) {
 app.use(cors({ origin: (process.env.CORS_ORIGINS || 'http://localhost:3005').split(',') }));
 app.use(express.json());
 
+// Degraded-mode visibility: every response names the storage tier that served
+// it (X-Storage-Tier: supabase | sqlite-wasm | unavailable), so "sometimes the
+// data disappears" is debuggable in production without guessing.
+app.use((req, res, next) => {
+  res.setHeader('X-Storage-Tier', db.storageTier());
+  next();
+});
+
 // Public routes (Lead capture and chat widget)
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/api/', apiLimiter);
