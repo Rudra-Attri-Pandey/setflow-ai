@@ -12,6 +12,13 @@ const jwt = require('jsonwebtoken');
 const db = require('./db');
 
 const app = express();
+
+// API responses may contain user-provided data; prevent HTTP cache retention.
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
 const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
