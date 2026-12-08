@@ -1,9 +1,10 @@
 # 📅 SetFlow AI — Autonomous Appointment Setter & Qualification Engine
 
+[![CI](https://github.com/Rudra-Attri-Pandey/setflow-ai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Rudra-Attri-Pandey/setflow-ai/actions/workflows/ci.yml)
+
 **AI appointment setter with automated lead qualification, conversational AI, BANT scoring, and intelligent meeting scheduling.**
 
 [![Live App](https://img.shields.io/badge/🌐_Live_App-01aiappointmentsetter.vercel.app-000000?style=for-the-badge&logo=vercel)](https://01aiappointmentsetter.vercel.app)
-![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?style=for-the-badge)
 ![AI Engine](https://img.shields.io/badge/AI%20Engine-NVIDIA%20Nemotron%203%20Ultra%20550B-76B900?style=for-the-badge&logo=nvidia)
 ![Database](https://img.shields.io/badge/Database-SQLite%20WASM%20(sql.js)-003B57?style=for-the-badge&logo=sqlite)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)
