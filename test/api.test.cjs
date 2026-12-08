@@ -15,5 +15,10 @@ test('HTTP validation and application startup', async () => {
     const response = await fetch(base + '/api/auth/login', {method:'POST',headers:{'content-type':'application/json'},body:'{}'});
     assert.equal(response.status,400);
     assert.ok((await response.json()).error);
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(response.headers.get('x-powered-by'), null);
+    const unauthenticated = await fetch(base + '/api/auth/me');
+    assert.equal(unauthenticated.status, 401);
+
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
