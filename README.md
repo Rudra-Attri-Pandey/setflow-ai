@@ -1,5 +1,7 @@
 # 📅 SetFlow AI — Autonomous Appointment Setter & Qualification Engine
 
+**AI-powered appointment setter that qualifies inbound leads, evaluates buying intent, and automates meeting scheduling through intelligent conversations.**
+
 [![Live App](https://img.shields.io/badge/🌐_Live_App-01aiappointmentsetter.vercel.app-000000?style=for-the-badge&logo=vercel)](https://01aiappointmentsetter.vercel.app)
 ![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen?style=for-the-badge)
 ![AI Engine](https://img.shields.io/badge/AI%20Engine-NVIDIA%20Nemotron%203%20Ultra%20550B-76B900?style=for-the-badge&logo=nvidia)
