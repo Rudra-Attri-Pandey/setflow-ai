@@ -1,0 +1,26 @@
+# SetFlow AI
+
+> SetFlow AI is an Express web app (MIT) that qualifies inbound sales leads through a conversational chat, extracts BANT signals and books appointment slots. Storage is embedded sql.js or optional Supabase Postgres. AI calls use the Anthropic SDK and `/api/chat` returns 503 when no key is set.
+
+Run locally with Node 22: `npm install`, set `JWT_SECRET` and `ADMIN_PASSWORD`,
+then `npm start`, and open http://localhost:3000. `ANTHROPIC_API_KEY` is
+optional for chat. Verify with `node --test test/api.test.cjs`; there is no
+`npm test` script yet.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/README.md): features, stack, license and demo limits
+- [SKILL.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/SKILL.md): capabilities, invocation and API surface
+- [AGENTS.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/AGENTS.md): repo rules, layout and commands for coding agents
+- [ROOM.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/ROOM.md): shared board - current state, open tasks, claim protocol
+- [CONTRIBUTING.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/CONTRIBUTING.md): contribution and PR expectations
+- [SECURITY.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/SECURITY.md): vulnerability reporting and data rules
+- [RELEASING.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/RELEASING.md): release readiness checklist
+- [CHANGELOG.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/CHANGELOG.md): unreleased changes and known limitations
+- [API regression test](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/test/api.test.cjs): the current test suite
+
+## Optional
+
+- [CLAUDE.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/CLAUDE.md): Claude Code entry point
+- [GEMINI.md](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/GEMINI.md): Gemini CLI and Antigravity entry point
+- [License](https://raw.githubusercontent.com/Rudra-Attri-Pandey/setflow-ai/main/LICENSE): MIT

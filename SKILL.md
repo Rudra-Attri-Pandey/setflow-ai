@@ -17,8 +17,9 @@ SetFlow AI is a production-grade autonomous sales appointment setter. It qualifi
 git clone https://github.com/Rudra-Attri-Pandey/setflow-ai.git
 cd setflow-ai
 npm install
-npm run dev
-# Open http://localhost:3005
+# JWT_SECRET and ADMIN_PASSWORD are required; see .env.example.
+npm start
+# Open http://localhost:3000
 
 # Or use the live app
 # https://01aiappointmentsetter.vercel.app
