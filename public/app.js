@@ -250,8 +250,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const profileName = document.getElementById('profile-name');
       const profileEmail = document.getElementById('profile-email');
-      if (profileName) profileName.value = config.admin_name || 'Solo Builder';
-      if (profileEmail) profileEmail.value = config.admin_email || 'admin@setflow.ai';
+      if (profileName) profileName.value = config.admin_name || '';
+      if (profileEmail) profileEmail.value = config.admin_email || '';
     } catch (err) {
       console.error('Failed to load config:', err);
     }

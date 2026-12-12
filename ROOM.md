@@ -48,6 +48,8 @@ sittings.
 | S-009 | Test the 404 and error shape | Unknown route and thrown handler return consistent JSON | S | open |
 | S-010 | Reconcile the storage docs | README, `SKILL.md` and the demo note agree on sql.js vs Supabase vs demo | S | open |
 
+| S-011 | Remove production demo data | Removed the seeded demo business settings from active configuration. | S | in review |
+
 ### Ideas without a shape yet
 
 Turn one of these into a board row before starting it.

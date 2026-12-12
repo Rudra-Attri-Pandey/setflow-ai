@@ -11,6 +11,12 @@ test('HTTP validation and application startup', async () => {
   try {
     await once(server, 'listening');
     const base = 'http://127.0.0.1:' + server.address().port;
+    const db = require('../db');
+    await db.initDb();
+    const config = await db.getAllConfig();
+    assert.equal(config.calendar_link, '');
+    assert.equal(config.company_name, '');
+    assert.doesNotMatch(config.system_prompt, /Apex Consulting/);
     const health = await fetch(base + '/health'); assert.equal(health.status, 200); assert.equal((await health.json()).ok, true);
     const response = await fetch(base + '/api/auth/login', {method:'POST',headers:{'content-type':'application/json'},body:'{}'});
     assert.equal(response.status,400);

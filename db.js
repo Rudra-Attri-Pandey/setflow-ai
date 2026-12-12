@@ -19,7 +19,7 @@ const T = {
 let db = null;
 let initPromise = null;
 
-const defaultPrompt = `You are a professional appointment setting assistant for Apex Consulting.
+const oldDemoPrompt = `You are a professional appointment setting assistant for Apex Consulting.
 Your goal is to answer visitor questions briefly (under 2 sentences) and guide them to schedule a discovery call.
 Services offered: Custom SaaS Development, UI/UX Design, AI Integration.
 Rate: $150/hr for consulting and development.
@@ -31,13 +31,21 @@ Rules:
 - If the user provides their name or email, acknowledge it.
 - Never make up information. If unsure, suggest the discovery call for details.`;
 
+const defaultPrompt = 'Use the configured business details to help visitors request appointments. Say when information is unavailable.';
+
 const defaults = {
   system_prompt: defaultPrompt,
-  calendar_link: 'https://calendly.com/apex-consulting/discovery',
-  company_name: 'Apex Consulting',
-  admin_name: 'Solo Builder',
-  admin_email: 'admin@setflow.ai'
+  calendar_link: '',
+  company_name: '',
+  admin_name: '',
+  admin_email: ''
 };
+
+const oldDemoDefaults = { system_prompt: oldDemoPrompt, calendar_link: 'https://calendly.com/apex-consulting/discovery', company_name: 'Apex Consulting', admin_name: 'Solo Builder', admin_email: 'admin@setflow.ai' };
+
+function readConfigValue(key, value) {
+  return Object.hasOwn(oldDemoDefaults, key) && value === oldDemoDefaults[key] ? defaults[key] : value;
+}
 
 // Legacy TEXT-JSON columns may come back as strings from old rows; parse-if-string.
 function maybeParseJson(v) {
@@ -289,10 +297,10 @@ module.exports = {
   async getConfig(key) {
     if (sbConfigured()) {
       const rows = await sbList(T.config, { filter: { key: `eq.${key}` }, limit: 1 });
-      return rows[0] ? rows[0].value : null;
+      return readConfigValue(key, rows[0]?.value ?? null);
     }
     const row = getOne('SELECT value FROM config WHERE key = ?', [key]);
-    return row ? row.value : null;
+    return readConfigValue(key, row?.value ?? null);
   },
 
   async setConfig(key, value) {
@@ -315,10 +323,10 @@ module.exports = {
   async getAllConfig() {
     if (sbConfigured()) {
       const rows = await sbList(T.config);
-      return Object.fromEntries(rows.map(r => [r.key, r.value]));
+      return Object.fromEntries(rows.map(r => [r.key, readConfigValue(r.key, r.value)]));
     }
     const rows = getAll('SELECT * FROM config');
-    return Object.fromEntries(rows.map(r => [r.key, r.value]));
+    return Object.fromEntries(rows.map(r => [r.key, readConfigValue(r.key, r.value)]));
   },
 
   async getStats() {

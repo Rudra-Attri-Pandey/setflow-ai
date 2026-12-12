@@ -18,3 +18,7 @@ Worker: OpenCode agent
 Next worker: S-001 (`npm test`) and S-005 (README quick start) are the cheapest
 wins. S-003 is the honest one: the docs still claim Nemotron while the code
 calls Claude. Do not commit `.env`, `*.db` or logs.
+
+## 2026-12-12 · S-011
+
+Removed the seeded demo business settings from active configuration. Existing user records remain in place.
