@@ -197,7 +197,7 @@ app.get('/api/auth/me', requireAuth, aw(async (req, res) => {
     const user = await db.findUserById(req.user.id);
     return res.json({ user });
   }
-  res.json({ user: { id: 'admin', name: 'Admin User', email: 'admin@setflow.ai' } });
+  res.json({ user: { id: 'admin', name: await db.getConfig('admin_name') || 'Admin', email: await db.getConfig('admin_email') || '' } });
 }));
 
 // --- Chat Endpoint (Public, strictly rate-limited) ---
@@ -249,7 +249,7 @@ app.post('/api/chat', chatLimiter, aw(async (req, res) => {
     await db.addChatMessage(leadId, 'assistant', reply);
 
     let action = null;
-    if (reply.includes('[ACTION_BOOK_MEETING]')) {
+    if (calendarLink && reply.includes('[ACTION_BOOK_MEETING]')) {
       await db.updateLeadStatus(leadId, 'booked');
       action = 'booked';
     } else if (lead.status === 'unqualified') {
