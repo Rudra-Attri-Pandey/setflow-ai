@@ -136,6 +136,7 @@ async function initDb() {
           name TEXT,
           email TEXT,
           status TEXT DEFAULT 'unqualified',
+          owner_id TEXT,
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
       `);
@@ -146,6 +147,7 @@ async function initDb() {
           lead_id TEXT NOT NULL,
           sender TEXT NOT NULL,
           message TEXT NOT NULL,
+          owner_id TEXT,
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
           FOREIGN KEY (lead_id) REFERENCES leads(id)
         )
@@ -167,6 +169,10 @@ async function initDb() {
           received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
       `);
+
+      // Backfill owner_id column for existing databases (no-op if column exists)
+      try { db.run('ALTER TABLE leads ADD COLUMN owner_id TEXT'); } catch {}
+      try { db.run('ALTER TABLE chat_history ADD COLUMN owner_id TEXT'); } catch {}
 
       for (const [key, value] of Object.entries(defaults)) {
         try {
@@ -224,38 +230,48 @@ module.exports = {
   storeMode,
   storageTier,
 
-  async createLead(name, email) {
+  async createLead(name, email, ownerId) {
     if (sbConfigured()) {
-      const row = await sbInsert(T.leads, { name: name || null, email: email || null });
+      const row = await sbInsert(T.leads, { name: name || null, email: email || null, owner_id: ownerId || null });
       return row ? row.id : uuidv4();
     }
     const id = uuidv4();
     if (!db) return id;
     try {
-      db.run('INSERT INTO leads (id, name, email) VALUES (?, ?, ?)', [id, name || null, email || null]);
+      db.run('INSERT INTO leads (id, name, email, owner_id) VALUES (?, ?, ?, ?)', [id, name || null, email || null, ownerId || null]);
       saveDb();
     } catch (e) {}
     return id;
   },
 
-  async getLead(id) {
-    if (sbConfigured()) return (await sbGet(T.leads, id)) || null;
-    return getOne('SELECT * FROM leads WHERE id = ?', [id]);
+  async getLead(id, ownerId) {
+    if (sbConfigured()) {
+      const rows = await sbList(T.leads, { filter: { id: `eq.${id}` }, limit: 1 });
+      const row = rows[0];
+      if (!row) return null;
+      if (ownerId && row.owner_id !== ownerId) return null;
+      return row;
+    }
+    const sql = ownerId ? 'SELECT * FROM leads WHERE id = ? AND owner_id = ?' : 'SELECT * FROM leads WHERE id = ?';
+    const params = ownerId ? [id, ownerId] : [id];
+    return getOne(sql, params);
   },
 
-  async updateLeadStatus(id, status) {
+  async updateLeadStatus(id, status, ownerId) {
     if (sbConfigured()) {
       await sbUpdate(T.leads, id, { status });
       return;
     }
     if (!db) return;
     try {
-      db.run('UPDATE leads SET status = ? WHERE id = ?', [status, id]);
+      const sql = ownerId ? 'UPDATE leads SET status = ? WHERE id = ? AND owner_id = ?' : 'UPDATE leads SET status = ? WHERE id = ?';
+      const params = ownerId ? [status, id, ownerId] : [status, id];
+      db.run(sql, params);
       saveDb();
     } catch (e) {}
   },
 
-  async updateLeadInfo(id, { name, email }) {
+  async updateLeadInfo(id, { name, email }, ownerId) {
     if (sbConfigured()) {
       const patch = {};
       if (name) patch.name = name;
@@ -265,34 +281,42 @@ module.exports = {
     }
     if (!db) return;
     try {
-      if (name) { db.run('UPDATE leads SET name = ? WHERE id = ?', [name, id]); }
-      if (email) { db.run('UPDATE leads SET email = ? WHERE id = ?', [email, id]); }
+      if (name) { db.run(ownerId ? 'UPDATE leads SET name = ? WHERE id = ? AND owner_id = ?' : 'UPDATE leads SET name = ? WHERE id = ?', ownerId ? [name, id, ownerId] : [name, id]); }
+      if (email) { db.run(ownerId ? 'UPDATE leads SET email = ? WHERE id = ? AND owner_id = ?' : 'UPDATE leads SET email = ? WHERE id = ?', ownerId ? [email, id, ownerId] : [email, id]); }
       saveDb();
     } catch (e) {}
   },
 
-  async getAllLeads() {
-    if (sbConfigured()) return sbList(T.leads, { order: 'created_at.desc,id.asc' });
-    return getAll('SELECT * FROM leads ORDER BY created_at DESC');
+  async getAllLeads(ownerId) {
+    if (sbConfigured()) {
+      const filter = ownerId ? { owner_id: `eq.${ownerId}` } : {};
+      return sbList(T.leads, { ...filter, order: 'created_at.desc,id.asc' });
+    }
+    const sql = ownerId ? 'SELECT * FROM leads WHERE owner_id = ? ORDER BY created_at DESC' : 'SELECT * FROM leads ORDER BY created_at DESC';
+    const params = ownerId ? [ownerId] : [];
+    return getAll(sql, params);
   },
 
-  async addChatMessage(leadId, sender, message) {
+  async addChatMessage(leadId, sender, message, ownerId) {
     if (sbConfigured()) {
-      await sbInsert(T.chat, { lead_id: leadId, sender, message });
+      await sbInsert(T.chat, { lead_id: leadId, sender, message, owner_id: ownerId || null });
       return;
     }
     if (!db) return;
     try {
-      db.run('INSERT INTO chat_history (lead_id, sender, message) VALUES (?, ?, ?)', [leadId, sender, message]);
+      db.run('INSERT INTO chat_history (lead_id, sender, message, owner_id) VALUES (?, ?, ?, ?)', [leadId, sender, message, ownerId || null]);
       saveDb();
     } catch (e) {}
   },
 
-  async getChatHistory(leadId) {
+  async getChatHistory(leadId, ownerId) {
     if (sbConfigured()) {
-      return sbList(T.chat, { filter: { lead_id: `eq.${leadId}` }, order: 'created_at.asc,id.asc' });
+      const filter = ownerId ? { lead_id: `eq.${leadId}`, owner_id: `eq.${ownerId}` } : { lead_id: `eq.${leadId}` };
+      return sbList(T.chat, { filter, order: 'created_at.asc,id.asc' });
     }
-    return getAll('SELECT * FROM chat_history WHERE lead_id = ? ORDER BY created_at ASC', [leadId]);
+    const sql = ownerId ? 'SELECT * FROM chat_history WHERE lead_id = ? AND owner_id = ? ORDER BY created_at ASC' : 'SELECT * FROM chat_history WHERE lead_id = ? ORDER BY created_at ASC';
+    const params = ownerId ? [leadId, ownerId] : [leadId];
+    return getAll(sql, params);
   },
 
   async getConfig(key) {
@@ -363,7 +387,7 @@ module.exports = {
     `, [limit]);
   },
 
-  async deleteLead(id) {
+  async deleteLead(id, ownerId) {
     if (sbConfigured()) {
       await sbRequest(T.chat, { method: 'DELETE', params: { lead_id: `eq.${id}` } });
       await sbRequest(T.leads, { method: 'DELETE', params: { id: `eq.${id}` } });
@@ -371,17 +395,22 @@ module.exports = {
     }
     if (!db) return;
     try {
-      db.run('DELETE FROM chat_history WHERE lead_id = ?', [id]);
-      db.run('DELETE FROM leads WHERE id = ?', [id]);
+      const sql = ownerId ? 'DELETE FROM chat_history WHERE lead_id = ? AND owner_id = ?' : 'DELETE FROM chat_history WHERE lead_id = ?';
+      const params = ownerId ? [id, ownerId] : [id];
+      db.run(sql, params);
+      db.run(ownerId ? 'DELETE FROM leads WHERE id = ? AND owner_id = ?' : 'DELETE FROM leads WHERE id = ?', ownerId ? [id, ownerId] : [id]);
       saveDb();
     } catch (e) {}
   },
 
-  async getLeadsByStatus(status) {
+  async getLeadsByStatus(status, ownerId) {
     if (sbConfigured()) {
-      return sbList(T.leads, { filter: { status: `eq.${status}` }, order: 'created_at.desc,id.asc' });
+      const filter = ownerId ? { status: `eq.${status}`, owner_id: `eq.${ownerId}` } : { status: `eq.${status}` };
+      return sbList(T.leads, { ...filter, order: 'created_at.desc,id.asc' });
     }
-    return getAll('SELECT * FROM leads WHERE status = ? ORDER BY created_at DESC', [status]);
+    const sql = ownerId ? 'SELECT * FROM leads WHERE status = ? AND owner_id = ? ORDER BY created_at DESC' : 'SELECT * FROM leads WHERE status = ? ORDER BY created_at DESC';
+    const params = ownerId ? [status, ownerId] : [status];
+    return getAll(sql, params);
   },
 
   async insertWebhookEvent(eventType, payloadStr, matchedLeadId) {

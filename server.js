@@ -210,8 +210,8 @@ app.get('/api/auth/me', requireAuth, aw(async (req, res) => {
   res.json({ user: { id: 'admin', name: await db.getConfig('admin_name') || 'Admin', email: await db.getConfig('admin_email') || '' } });
 }));
 
-// --- Chat Endpoint (Public, strictly rate-limited) ---
-app.post('/api/chat', chatLimiter, aw(async (req, res) => {
+// --- Chat Endpoint (Authenticated, strictly rate-limited) ---
+app.post('/api/chat', requireAuth, chatLimiter, aw(async (req, res) => {
   const { message, leadId } = req.body;
 
   if (!message || !leadId) {
@@ -226,14 +226,15 @@ app.post('/api/chat', chatLimiter, aw(async (req, res) => {
     return res.status(503).json({ error: 'AI service is not configured. Set ANTHROPIC_API_KEY.' });
   }
 
-  const lead = await db.getLead(leadId);
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  const lead = await db.getLead(leadId, ownerId);
   if (!lead) {
     return res.status(404).json({ error: 'Lead not found' });
   }
 
-  await db.addChatMessage(leadId, 'user', message);
+  await db.addChatMessage(leadId, 'user', message, ownerId);
 
-  const history = await db.getChatHistory(leadId);
+  const history = await db.getChatHistory(leadId, ownerId);
   const systemPrompt = await db.getConfig('system_prompt');
   const calendarLink = await db.getConfig('calendar_link');
   const companyName = await db.getConfig('company_name');
@@ -289,7 +290,8 @@ app.post('/api/leads', aw(async (req, res) => {
   if (typeof name !== 'string' || typeof email !== 'string' || name.length > 500 || email.length > 500) {
     return res.status(400).json({ error: 'name and email must be strings of at most 500 characters' });
   }
-  const leadId = await db.createLead(name, email);
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  const leadId = await db.createLead(name, email, ownerId);
   res.json({ leadId });
 }));
 
@@ -297,21 +299,24 @@ app.post('/api/leads', aw(async (req, res) => {
 
 app.get('/api/leads', requireAuth, aw(async (req, res) => {
   const { status } = req.query;
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
   if (status) {
-    res.json(await db.getLeadsByStatus(status));
+    res.json(await db.getLeadsByStatus(status, ownerId));
   } else {
-    res.json(await db.getAllLeads());
+    res.json(await db.getAllLeads(ownerId));
   }
 }));
 
 app.get('/api/appointments/history', requireAuth, aw(async (req, res) => {
-  const leads = await db.getAllLeads();
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  const leads = await db.getAllLeads(ownerId);
   const history = leads.filter(l => l.status === 'booked' || l.status === 'missed');
   res.json(history);
 }));
 
 app.get('/api/appointments/export', requireAuth, aw(async (req, res) => {
-  const leads = await db.getAllLeads();
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  const leads = await db.getAllLeads(ownerId);
   const bookedLeads = leads.filter(l => l.status === 'booked' || l.status === 'qualified');
 
   let csvStr = "ID,Name,Email,Status,Created At,Last Updated\n";
@@ -327,35 +332,39 @@ app.get('/api/appointments/export', requireAuth, aw(async (req, res) => {
 }));
 
 app.get('/api/leads/:id', requireAuth, aw(async (req, res) => {
-  const lead = await db.getLead(req.params.id);
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  const lead = await db.getLead(req.params.id, ownerId);
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
   res.json(lead);
 }));
 
 app.get('/api/leads/:id/history', requireAuth, aw(async (req, res) => {
-  const lead = await db.getLead(req.params.id);
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  const lead = await db.getLead(req.params.id, ownerId);
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
-  res.json(await db.getChatHistory(req.params.id));
+  res.json(await db.getChatHistory(req.params.id, ownerId));
 }));
 
 app.put('/api/leads/:id/status', requireAuth, aw(async (req, res) => {
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
   const { id } = req.params;
   const { status } = req.body;
-  const lead = await db.getLead(id);
+  const lead = await db.getLead(id, ownerId);
 
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
   if (!['unqualified', 'qualified', 'booked', 'missed'].includes(status)) {
     return res.status(400).json({ error: 'Invalid status' });
   }
 
-  await db.updateLeadStatus(id, status);
-  res.json({ success: true, lead: await db.getLead(id) });
+  await db.updateLeadStatus(id, status, ownerId);
+  res.json({ success: true, lead: await db.getLead(id, ownerId) });
 }));
 
 app.delete('/api/leads/:id', requireAuth, aw(async (req, res) => {
-  const lead = await db.getLead(req.params.id);
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  const lead = await db.getLead(req.params.id, ownerId);
   if (!lead) return res.status(404).json({ error: 'Lead not found' });
-  await db.deleteLead(req.params.id);
+  await db.deleteLead(req.params.id, ownerId);
   res.json({ success: true, message: 'Lead deleted successfully' });
 }));
 
