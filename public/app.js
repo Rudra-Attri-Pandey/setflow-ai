@@ -48,7 +48,14 @@ document.addEventListener('DOMContentLoaded', () => {
   // ===== EMAIL CAPTURE MODAL =====
   function showCaptureModal() {
     captureModal.classList.add('visible');
+    document.getElementById('capture-name').focus();
   }
+  function hideCaptureModal() {
+    captureModal.classList.remove('visible');
+  }
+  document.getElementById('capture-open').addEventListener('click', showCaptureModal);
+  document.getElementById('capture-cancel').addEventListener('click', hideCaptureModal);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && captureModal.classList.contains('visible')) hideCaptureModal(); });
 
   captureSubmit.addEventListener('click', async () => {
     const name = document.getElementById('capture-name').value.trim();
@@ -85,7 +92,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
       currentLeadId = data.leadId;
       chatLeadName.textContent = `Chatting as: ${name}`;
-      captureModal.classList.remove('visible');
+      hideCaptureModal();
+      document.getElementById('capture-open').hidden = true;
       loadStats();
     } catch (err) {
       captureError.textContent = 'Connection error. Is the server running?';
@@ -532,7 +540,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ===== BOOT =====
   async function boot() {
-    showCaptureModal();
     await Promise.all([loadStats(), loadBookings(), loadConfig()]);
   }
 
