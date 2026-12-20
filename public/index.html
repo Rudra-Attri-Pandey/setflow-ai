@@ -28,6 +28,7 @@
       </div>
       <p id="capture-error" class="error-msg" style="display:none"></p>
       <button class="btn primary" id="capture-submit">Start Chatting</button>
+      <button class="btn secondary" type="button" id="capture-cancel">Cancel</button>
     </div>
   </div>
 
@@ -59,6 +60,7 @@
 
     <!-- Main Content Area -->
     <main class="main-content">
+      <div id="vr-account" hidden style="text-align:right;margin-bottom:0.75rem"><span role="status"></span> <button type="button" class="btn secondary">Sign out</button></div>
 
       <!-- ===== VIEW: DASHBOARD ===== -->
       <section id="view-dashboard" class="view active-view">
@@ -71,7 +73,7 @@
             <div class="status-badge live">Agent Online</div>
             <a href="https://www.producthunt.com/products/setflow-ai?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-setflow-ai" target="_blank" rel="noopener noreferrer"><img alt="SetFlow.ai - Open-source AI appointment setter that books meetings 24/7 | Product Hunt" width="180" height="39" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1189467&amp;theme=dark&amp;t=1783437519614" style="width: 180px; height: 39px; border-radius: var(--radius-sm);"></a>
           </div>
-        <div id="vr-account" hidden><span role="status"></span> <button type="button" class="btn secondary">Sign out</button></div></header>
+        </header>
 
         <div class="dashboard-grid">
           <section class="card chat-sandbox">
@@ -82,7 +84,8 @@
             <div class="chat-container">
               <div class="chat-messages" id="chat-messages">
                 <div class="message system">
-                  Enter your details to start a conversation about an appointment.
+                  Start a test conversation to try the appointment assistant.
+                  <button type="button" class="btn secondary" id="capture-open">Start test conversation</button>
                 </div>
               </div>
               <div class="chat-input-wrapper">
