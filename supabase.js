@@ -1,4 +1,8 @@
 'use strict';
+const firebaseAuth = require('./firebase-auth');
+const accountTables = Object.freeze({"setflow_leads":"setflow_leads_firebase_accounts","setflow_chat_history":"setflow_chat_history_firebase_accounts","setflow_config":"setflow_config_firebase_accounts","setflow_webhook_events":"setflow_webhook_events_firebase_accounts"});
+function storageReady(){try{return new URL(process.env.SUPABASE_URL).protocol==='https:'&&/^sb_publishable_[A-Za-z0-9_-]+$/.test(process.env.SUPABASE_PUBLISHABLE_KEY||'');}catch{return false;}}
+
 /* Minimal Supabase PostgREST client — zero deps, global fetch (Node 18+).
  * Credentials come ONLY from env: SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY.
  * Never hardcode keys in this file. When unconfigured, sbConfigured() is
@@ -13,14 +17,16 @@ function sbCfg() {
 }
 
 function sbConfigured() {
-  return sbCfg().ok;
+  // Never fall back to a shared local store in account mode.
+  return firebaseAuth.enabled || sbCfg().ok;
 }
 
 function sbHeaders(extra) {
-  const { key } = sbCfg();
+  const key = firebaseAuth.enabled ? process.env.SUPABASE_PUBLISHABLE_KEY : sbCfg().key;
+  const token = firebaseAuth.enabled ? firebaseAuth.credentials().token : key;
   return {
     apikey: key,
-    Authorization: `Bearer ${key}`,
+    Authorization: `Bearer ${token}`,
     'Content-Type': 'application/json',
     Accept: 'application/json',
     ...extra,
@@ -28,8 +34,15 @@ function sbHeaders(extra) {
 }
 
 async function sbRequest(table, { method = 'GET', params = {}, body } = {}) {
-  const { url, ok } = sbCfg();
-  if (!ok) throw new Error('supabase: not configured (set SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY)');
+  const {url,ok} = firebaseAuth.enabled ? {url: String(process.env.SUPABASE_URL||'').replace(/\/+$/, ''),ok:storageReady()} : sbCfg();
+  if(firebaseAuth.enabled){
+    if(!Object.hasOwn(accountTables,table))throw new Error('Unexpected account table');
+    const owner=firebaseAuth.credentials().id;
+    table=accountTables[table];
+    if(method!=='POST')params={...params,owner_id:'eq.'+owner};
+    if(body!==undefined){if(Array.isArray(body))throw new Error('Account bulk writes not enabled');body={...body,owner_id:owner};}
+  }
+  if (!ok) throw new Error('Supabase storage not configured');
   const u = new URL(`${url}/rest/v1/${encodeURIComponent(table)}`);
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null) u.searchParams.set(k, String(v));
@@ -88,4 +101,4 @@ async function sbDelete(table, id) {
   return Array.isArray(data) ? data.length > 0 : true;
 }
 
-module.exports = { sbConfigured, sbInsert, sbList, sbGet, sbUpdate, sbDelete };
+module.exports = { storageReady, sbConfigured, sbInsert, sbList, sbGet, sbUpdate, sbDelete };

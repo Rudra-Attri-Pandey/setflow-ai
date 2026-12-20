@@ -1,4 +1,5 @@
 require('dotenv').config();
+const firebaseAuth = require('./firebase-auth');
 
 const express = require('express');
 const cors = require('cors');
@@ -33,10 +34,18 @@ const aw = (fn) => (req, res, next) => {
 };
 
 // SECURITY: refuse to boot with weak/insecure default secrets.
-if (!JWT_SECRET || !ADMIN_PASSWORD) {
+if (!firebaseAuth.enabled && (!JWT_SECRET || !ADMIN_PASSWORD)) {
   console.error('[Security] FATAL: JWT_SECRET and ADMIN_PASSWORD environment variables must be set. Refusing to start.');
   process.exit(1);
 }
+
+app.use(express.json());
+app.use('/auth/', rateLimit({windowMs:900000,max:100}));
+
+app.use((req,res,next)=>{let p;try{p=decodeURIComponent(req.path);}catch{return res.sendStatus(400);}return /(^|\/)(firebase-auth|firebase-token)\.js$|account-schema\.sql$/i.test(p)?res.sendStatus(404):next();});
+firebaseAuth.install(app,{requireAccount:req=>!['/health','/api/health','/styles.css','/app.js','/logo.svg','/logo.jpg','/logo.png','/favicon.ico'].includes(req.path),storageReady:require('./supabase').storageReady});
+app.use('/auth',(_req,res)=>res.sendStatus(404));
+app.use('/api/auth',(req,res,next)=>firebaseAuth.enabled&&req.method==='POST'?res.status(410).json({error:'Use Google sign-in instead.'}):next());
 
 // Serve Static Assets from public/
 app.use(express.static(path.join(__dirname, 'public')));
@@ -120,6 +129,7 @@ app.use('/api/', apiLimiter);
 
 // --- JWT Auth Middleware ---
 function requireAuth(req, res, next) {
+  if(firebaseAuth.enabled)return req.user?next():res.sendStatus(401);
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
 
@@ -194,7 +204,7 @@ app.post('/api/auth/login', async (req, res) => {
 
 app.get('/api/auth/me', requireAuth, aw(async (req, res) => {
   if (req.user) {
-    const user = await db.findUserById(req.user.id);
+    const user = firebaseAuth.enabled ? req.user : await db.findUserById(req.user.id);
     return res.json({ user });
   }
   res.json({ user: { id: 'admin', name: await db.getConfig('admin_name') || 'Admin', email: await db.getConfig('admin_email') || '' } });

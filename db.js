@@ -79,6 +79,7 @@ function saveDb() {
 }
 
 async function initDb() {
+  if(require('./firebase-auth').enabled)return null;
   if (sbConfigured()) {
     // Supabase mode: tables already exist remotely; seed default config keys once.
     if (!initPromise) {
@@ -297,7 +298,7 @@ module.exports = {
   async getConfig(key) {
     if (sbConfigured()) {
       const rows = await sbList(T.config, { filter: { key: `eq.${key}` }, limit: 1 });
-      return readConfigValue(key, rows[0]?.value ?? null);
+      return readConfigValue(key, rows[0]?.value ?? (require('./firebase-auth').enabled ? defaults[key] ?? null : null));
     }
     const row = getOne('SELECT value FROM config WHERE key = ?', [key]);
     return readConfigValue(key, row?.value ?? null);
@@ -323,7 +324,7 @@ module.exports = {
   async getAllConfig() {
     if (sbConfigured()) {
       const rows = await sbList(T.config);
-      return Object.fromEntries(rows.map(r => [r.key, readConfigValue(r.key, r.value)]));
+      return {...(require('./firebase-auth').enabled?defaults:{}),...Object.fromEntries(rows.map(r => [r.key,readConfigValue(r.key,r.value)]))};
     }
     const rows = getAll('SELECT * FROM config');
     return Object.fromEntries(rows.map(r => [r.key, readConfigValue(r.key, r.value)]));

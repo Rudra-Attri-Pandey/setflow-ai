@@ -1,0 +1,5 @@
+# Firebase account-mode preview proposal
+
+Opt-in only. Existing main/production and legacy stores are unchanged. In Firebase mode private routes require a server-verified Google account, exact origin on writes, a configured publishable key, new empty per-owner tables and RLS. The service role and local shared store are never used in account mode. Legacy records and accounts are not migrated or automatically linked; retain them until an explicit ownership/migration plan is approved.
+
+Before enabling: review and apply account-schema.sql to the existing database, set the exact preview alias in Firebase, configure branch-only Vercel variables, validate two distinct Google accounts in both directions (reads, writes, updates, deletes, direct IDs, no cross-account results), verify no data fallback, logout and malformed/expired tokens. This private workspace preview deliberately gates the visitor simulator as well. Public visitor widget routing/tenant-bound visitor sessions and admin-role authorization still require a separate design and verification; do not roll out to production. No production rollout is approved by this draft.
