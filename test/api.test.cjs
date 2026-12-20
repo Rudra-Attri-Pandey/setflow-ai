@@ -29,3 +29,18 @@ test('HTTP validation and application startup', async () => {
 
   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
+
+
+test('Account toolbar is outside routed views and visitor capture is opt-in', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  assert.equal((html.match(/id="vr-account"/g) || []).length, 1);
+  assert.ok(html.indexOf('id="vr-account"') < html.indexOf('id="view-dashboard"'));
+  assert.match(html, /id="capture-cancel"/);
+  assert.match(html, /id="capture-open"/);
+  assert.match(js, /getElementById\('capture-cancel'\)\.addEventListener\('click', hideCaptureModal\)/);
+  assert.doesNotMatch(js, /async function boot\(\)\s*\{\s*showCaptureModal\(/);
+  assert.doesNotThrow(() => new (require('node:vm').Script)(js));
+});
