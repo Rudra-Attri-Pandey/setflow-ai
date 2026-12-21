@@ -11,7 +11,7 @@ const express=require('express');
 const fs=require('node:fs');
 const path=require('node:path');
 
-function withEnv(vars, fn) {
+async function withEnv(vars, fn) {
   const saved = {};
   for (const k of Object.keys(vars)) saved[k] = process.env[k];
   for (const [k, v] of Object.entries(vars)) process.env[k] = v;
@@ -19,7 +19,7 @@ function withEnv(vars, fn) {
     const rp = require.resolve(m);
     if (require.cache[rp]) delete require.cache[rp];
   }
-  try { return fn(); } finally {
+  try { return await fn(); } finally {
     for (const k of Object.keys(vars)) {
       if (saved[k] === undefined) delete process.env[k];
       else process.env[k] = saved[k];
