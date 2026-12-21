@@ -259,7 +259,8 @@ module.exports = {
 
   async updateLeadStatus(id, status, ownerId) {
     if (sbConfigured()) {
-      await sbUpdate(T.leads, id, { status });
+      const params = ownerId ? { id: `eq.${id}`, owner_id: `eq.${ownerId}` } : { id: `eq.${id}` };
+      await sbRequest(T.leads, { method: 'PATCH', params, body: { status } });
       return;
     }
     if (!db) return;
@@ -276,7 +277,10 @@ module.exports = {
       const patch = {};
       if (name) patch.name = name;
       if (email) patch.email = email;
-      if (Object.keys(patch).length > 0) await sbUpdate(T.leads, id, patch);
+      if (Object.keys(patch).length > 0) {
+        const params = ownerId ? { id: `eq.${id}`, owner_id: `eq.${ownerId}` } : { id: `eq.${id}` };
+        await sbRequest(T.leads, { method: 'PATCH', params, body: patch });
+      }
       return;
     }
     if (!db) return;
@@ -290,7 +294,7 @@ module.exports = {
   async getAllLeads(ownerId) {
     if (sbConfigured()) {
       const filter = ownerId ? { owner_id: `eq.${ownerId}` } : {};
-      return sbList(T.leads, { ...filter, order: 'created_at.desc,id.asc' });
+      return sbList(T.leads, { filter, order: 'created_at.desc,id.asc' });
     }
     const sql = ownerId ? 'SELECT * FROM leads WHERE owner_id = ? ORDER BY created_at DESC' : 'SELECT * FROM leads ORDER BY created_at DESC';
     const params = ownerId ? [ownerId] : [];
@@ -328,13 +332,14 @@ module.exports = {
     return readConfigValue(key, row?.value ?? null);
   },
 
-  async setConfig(key, value) {
+  async setConfig(key, value, ownerId) {
     if (sbConfigured()) {
-      const rows = await sbList(T.config, { filter: { key: `eq.${key}` }, limit: 1 });
+      const filter = ownerId ? { key: `eq.${key}`, owner_id: `eq.${ownerId}` } : { key: `eq.${key}` };
+      const rows = await sbList(T.config, { filter, limit: 1 });
       if (rows[0]) {
         await sbRequest(T.config, { method: 'PATCH', params: { key: `eq.${key}` }, body: { value } });
       } else {
-        await sbInsert(T.config, { key, value });
+        await sbInsert(T.config, { key, value, owner_id: ownerId || null });
       }
       return;
     }
@@ -345,27 +350,31 @@ module.exports = {
     } catch (e) {}
   },
 
-  async getAllConfig() {
+  async getAllConfig(ownerId) {
     if (sbConfigured()) {
-      const rows = await sbList(T.config);
+      const filter = ownerId ? { owner_id: `eq.${ownerId}` } : {};
+      const rows = await sbList(T.config, { filter });
       return {...(require('./firebase-auth').enabled?defaults:{}),...Object.fromEntries(rows.map(r => [r.key,readConfigValue(r.key,r.value)]))};
     }
     const rows = getAll('SELECT * FROM config');
     return Object.fromEntries(rows.map(r => [r.key, readConfigValue(r.key, r.value)]));
   },
 
-  async getStats() {
+  async getStats(ownerId) {
     if (sbConfigured()) {
-      const leads = await sbList(T.leads);
+      const filter = ownerId ? { owner_id: `eq.${ownerId}` } : {};
+      const leads = await sbList(T.leads, { filter });
       return {
         totalLeads: leads.length,
         qualified: leads.filter(l => l.status === 'qualified').length,
         booked: leads.filter(l => l.status === 'booked').length
       };
     }
-    const totalLeadsRow = getOne('SELECT COUNT(*) as count FROM leads');
-    const qualifiedRow = getOne("SELECT COUNT(*) as count FROM leads WHERE status = 'qualified'");
-    const bookedRow = getOne("SELECT COUNT(*) as count FROM leads WHERE status = 'booked'");
+    const sql = ownerId ? 'SELECT COUNT(*) as count FROM leads WHERE owner_id = ?' : 'SELECT COUNT(*) as count FROM leads';
+    const params = ownerId ? [ownerId] : [];
+    const totalLeadsRow = getOne(sql, params);
+    const qualifiedRow = getOne(ownerId ? "SELECT COUNT(*) as count FROM leads WHERE status = 'qualified' AND owner_id = ?" : "SELECT COUNT(*) as count FROM leads WHERE status = 'qualified'", params);
+    const bookedRow = getOne(ownerId ? "SELECT COUNT(*) as count FROM leads WHERE status = 'booked' AND owner_id = ?" : "SELECT COUNT(*) as count FROM leads WHERE status = 'booked'", params);
     return {
       totalLeads: totalLeadsRow ? totalLeadsRow.count : 0,
       qualified: qualifiedRow ? qualifiedRow.count : 0,
@@ -373,24 +382,22 @@ module.exports = {
     };
   },
 
-  async getRecentBookings(limit = 5) {
+  async getRecentBookings(limit = 5, ownerId) {
     if (sbConfigured()) {
-      const rows = await sbList(T.leads, { filter: { status: 'eq.booked' }, order: 'created_at.desc,id.asc', limit });
+      const filter = ownerId ? { status: 'eq.booked', owner_id: `eq.${ownerId}` } : { status: 'eq.booked' };
+      const rows = await sbList(T.leads, { filter, order: 'created_at.desc,id.asc', limit });
       return rows.map(r => ({ name: r.name, email: r.email, created_at: r.created_at }));
     }
-    return getAll(`
-      SELECT l.name, l.email, l.created_at
-      FROM leads l
-      WHERE l.status = 'booked'
-      ORDER BY l.created_at DESC
-      LIMIT ?
-    `, [limit]);
+    const sql = ownerId ? `SELECT l.name, l.email, l.created_at FROM leads l WHERE l.status = 'booked' AND l.owner_id = ? ORDER BY l.created_at DESC LIMIT ?` : `SELECT l.name, l.email, l.created_at FROM leads l WHERE l.status = 'booked' ORDER BY l.created_at DESC LIMIT ?`;
+    const params = ownerId ? [ownerId, limit] : [limit];
+    return getAll(sql, params);
   },
 
   async deleteLead(id, ownerId) {
     if (sbConfigured()) {
+      const params = ownerId ? { id: `eq.${id}`, owner_id: `eq.${ownerId}` } : { id: `eq.${id}` };
       await sbRequest(T.chat, { method: 'DELETE', params: { lead_id: `eq.${id}` } });
-      await sbRequest(T.leads, { method: 'DELETE', params: { id: `eq.${id}` } });
+      await sbRequest(T.leads, { method: 'DELETE', params });
       return;
     }
     if (!db) return;
@@ -406,7 +413,7 @@ module.exports = {
   async getLeadsByStatus(status, ownerId) {
     if (sbConfigured()) {
       const filter = ownerId ? { status: `eq.${status}`, owner_id: `eq.${ownerId}` } : { status: `eq.${status}` };
-      return sbList(T.leads, { ...filter, order: 'created_at.desc,id.asc' });
+      return sbList(T.leads, { filter, order: 'created_at.desc,id.asc' });
     }
     const sql = ownerId ? 'SELECT * FROM leads WHERE status = ? AND owner_id = ? ORDER BY created_at DESC' : 'SELECT * FROM leads WHERE status = ? ORDER BY created_at DESC';
     const params = ownerId ? [status, ownerId] : [status];

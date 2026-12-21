@@ -101,4 +101,4 @@ async function sbDelete(table, id) {
   return Array.isArray(data) ? data.length > 0 : true;
 }
 
-module.exports = { storageReady, sbConfigured, sbInsert, sbList, sbGet, sbUpdate, sbDelete };
+module.exports = { storageReady, sbConfigured, sbInsert, sbList, sbGet, sbUpdate, sbDelete, sbRequest };

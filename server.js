@@ -210,8 +210,11 @@ app.get('/api/auth/me', requireAuth, aw(async (req, res) => {
   res.json({ user: { id: 'admin', name: await db.getConfig('admin_name') || 'Admin', email: await db.getConfig('admin_email') || '' } });
 }));
 
-// --- Chat Endpoint (Authenticated, strictly rate-limited) ---
-app.post('/api/chat', requireAuth, chatLimiter, aw(async (req, res) => {
+// --- Chat Endpoint (Authenticated in Firebase mode, public for legacy visitors) ---
+app.post('/api/chat', (req, res, next) => {
+  if (firebaseAuth.enabled && !req.user) return res.status(401).json({ error: 'Sign in with Google to continue.' });
+  next();
+}, chatLimiter, aw(async (req, res) => {
   const { message, leadId } = req.body;
 
   if (!message || !leadId) {
@@ -257,22 +260,22 @@ app.post('/api/chat', requireAuth, chatLimiter, aw(async (req, res) => {
     const textBlock = response.content.find(block => block.type === 'text');
     const reply = textBlock ? textBlock.text : '';
 
-    await db.addChatMessage(leadId, 'assistant', reply);
+    await db.addChatMessage(leadId, 'assistant', reply, ownerId);
 
     let action = null;
     if (calendarLink && reply.includes('[ACTION_BOOK_MEETING]')) {
-      await db.updateLeadStatus(leadId, 'booked');
+      await db.updateLeadStatus(leadId, 'booked', ownerId);
       action = 'booked';
     } else if (lead.status === 'unqualified') {
       const qualifySignals = ['schedule', 'book', 'call', 'meeting', 'interested', 'yes'];
       if (qualifySignals.some(s => message.toLowerCase().includes(s))) {
-        await db.updateLeadStatus(leadId, 'qualified');
+        await db.updateLeadStatus(leadId, 'qualified', ownerId);
         action = 'qualified';
       }
     }
 
     const cleanReply = reply.replace('[ACTION_BOOK_MEETING]', '').trim();
-    const stats = await db.getStats();
+    const stats = await db.getStats(ownerId);
 
     res.json({ reply: cleanReply, action, stats });
   } catch (err) {
@@ -369,15 +372,18 @@ app.delete('/api/leads/:id', requireAuth, aw(async (req, res) => {
 }));
 
 app.get('/api/stats', requireAuth, aw(async (req, res) => {
-  res.json(await db.getStats());
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  res.json(await db.getStats(ownerId));
 }));
 
 app.get('/api/bookings', requireAuth, aw(async (req, res) => {
-  res.json(await db.getRecentBookings(10));
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  res.json(await db.getRecentBookings(10, ownerId));
 }));
 
 app.get('/api/config', requireAuth, aw(async (req, res) => {
-  res.json(await db.getAllConfig());
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  res.json(await db.getAllConfig(ownerId));
 }));
 
 app.put('/api/config', requireAuth, aw(async (req, res) => {
@@ -391,7 +397,8 @@ app.put('/api/config', requireAuth, aw(async (req, res) => {
   if (typeof value === 'string' && value.length > 8000) {
     return res.status(400).json({ error: 'value must be at most 8000 characters' });
   }
-  await db.setConfig(key, value);
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  await db.setConfig(key, value, ownerId);
   res.json({ success: true, key, value });
 }));
 

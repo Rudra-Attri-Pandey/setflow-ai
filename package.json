@@ -16,7 +16,8 @@
   "homepage": "https://github.com/voidreformer/setflow-ai#readme",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "test": "node --test test/*.test.cjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",
