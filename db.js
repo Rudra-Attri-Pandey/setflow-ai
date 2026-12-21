@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 const { sbConfigured, sbInsert, sbList, sbGet, sbUpdate, sbRequest } = require('./supabase');
+const firebaseAuth = require('./firebase-auth');
 
 const isVercel = process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION;
 const DB_DIR = isVercel ? '/tmp' : __dirname;
@@ -232,7 +233,7 @@ module.exports = {
 
   async createLead(name, email, ownerId) {
     if (sbConfigured()) {
-      const row = await sbInsert(T.leads, { name: name || null, email: email || null, owner_id: ownerId || null });
+      const row = await sbInsert(T.leads, { name: name || null, email: email || null, ...(firebaseAuth.enabled ? { owner_id: ownerId || null } : {}) });
       return row ? row.id : uuidv4();
     }
     const id = uuidv4();
@@ -303,7 +304,7 @@ module.exports = {
 
   async addChatMessage(leadId, sender, message, ownerId) {
     if (sbConfigured()) {
-      await sbInsert(T.chat, { lead_id: leadId, sender, message, owner_id: ownerId || null });
+      await sbInsert(T.chat, { lead_id: leadId, sender, message, ...(firebaseAuth.enabled ? { owner_id: ownerId || null } : {}) });
       return;
     }
     if (!db) return;
@@ -323,12 +324,14 @@ module.exports = {
     return getAll(sql, params);
   },
 
-  async getConfig(key) {
+  async getConfig(key, ownerId) {
     if (sbConfigured()) {
       const rows = await sbList(T.config, { filter: { key: `eq.${key}` }, limit: 1 });
       return readConfigValue(key, rows[0]?.value ?? (require('./firebase-auth').enabled ? defaults[key] ?? null : null));
     }
-    const row = getOne('SELECT value FROM config WHERE key = ?', [key]);
+    const sql = ownerId ? 'SELECT value FROM config WHERE key = ? AND owner_id = ?' : 'SELECT value FROM config WHERE key = ?';
+    const params = ownerId ? [key, ownerId] : [key];
+    const row = getOne(sql, params);
     return readConfigValue(key, row?.value ?? null);
   },
 
@@ -339,13 +342,15 @@ module.exports = {
       if (rows[0]) {
         await sbRequest(T.config, { method: 'PATCH', params: { key: `eq.${key}` }, body: { value } });
       } else {
-        await sbInsert(T.config, { key, value, owner_id: ownerId || null });
+        await sbInsert(T.config, { key, value, ...(firebaseAuth.enabled ? { owner_id: ownerId || null } : {}) });
       }
       return;
     }
     if (!db) return;
     try {
-      db.run('INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)', [key, value]);
+      const sql = ownerId ? 'INSERT OR REPLACE INTO config (key, value, owner_id) VALUES (?, ?, ?)' : 'INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)';
+      const params = ownerId ? [key, value, ownerId] : [key, value];
+      db.run(sql, params);
       saveDb();
     } catch (e) {}
   },
@@ -356,7 +361,7 @@ module.exports = {
       const rows = await sbList(T.config, { filter });
       return {...(require('./firebase-auth').enabled?defaults:{}),...Object.fromEntries(rows.map(r => [r.key,readConfigValue(r.key,r.value)]))};
     }
-    const rows = getAll('SELECT * FROM config');
+    const rows = ownerId ? getAll('SELECT * FROM config WHERE owner_id = ?', [ownerId]) : getAll('SELECT * FROM config');
     return Object.fromEntries(rows.map(r => [r.key, readConfigValue(r.key, r.value)]));
   },
 
@@ -396,7 +401,8 @@ module.exports = {
   async deleteLead(id, ownerId) {
     if (sbConfigured()) {
       const params = ownerId ? { id: `eq.${id}`, owner_id: `eq.${ownerId}` } : { id: `eq.${id}` };
-      await sbRequest(T.chat, { method: 'DELETE', params: { lead_id: `eq.${id}` } });
+      const chatParams = firebaseAuth.enabled ? { lead_id: `eq.${id}`, ...(ownerId ? { owner_id: `eq.${ownerId}` } : {}) } : { lead_id: `eq.${id}` };
+      await sbRequest(T.chat, { method: 'DELETE', params: chatParams });
       await sbRequest(T.leads, { method: 'DELETE', params });
       return;
     }
@@ -426,7 +432,8 @@ module.exports = {
       await sbInsert(T.webhooks, {
         event_type: eventType,
         payload: maybeParseJson(payloadStr),
-        matched_lead_id: matchedLeadId || null
+        matched_lead_id: matchedLeadId || null,
+        ...(firebaseAuth.enabled ? { owner_id: null } : {})
       });
       return;
     }

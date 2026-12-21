@@ -274,10 +274,12 @@ app.post('/api/chat', (req, res, next) => {
       }
     }
 
-    const cleanReply = reply.replace('[ACTION_BOOK_MEETING]', '').trim();
-    const stats = await db.getStats(ownerId);
+    const stats = ownerId ? await db.getStats(ownerId) : null;
 
-    res.json({ reply: cleanReply, action, stats });
+    const cleanReply = reply.replace('[ACTION_BOOK_MEETING]', '').trim();
+    const body = { reply: cleanReply, action };
+    if (ownerId) body.stats = stats;
+    res.json(body);
   } catch (err) {
     console.error('Claude API error:', err.message);
     res.status(500).json({ error: 'Failed to get AI response. Check your API key.' });
