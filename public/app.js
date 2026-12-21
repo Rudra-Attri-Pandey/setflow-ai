@@ -48,7 +48,14 @@ document.addEventListener('DOMContentLoaded', () => {
   // ===== EMAIL CAPTURE MODAL =====
   function showCaptureModal() {
     captureModal.classList.add('visible');
+    document.getElementById('capture-name').focus();
   }
+  function hideCaptureModal() {
+    captureModal.classList.remove('visible');
+  }
+  document.getElementById('capture-open').addEventListener('click', showCaptureModal);
+  document.getElementById('capture-cancel').addEventListener('click', hideCaptureModal);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && captureModal.classList.contains('visible')) hideCaptureModal(); });
 
   captureSubmit.addEventListener('click', async () => {
     const name = document.getElementById('capture-name').value.trim();
@@ -85,7 +92,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
       currentLeadId = data.leadId;
       chatLeadName.textContent = `Chatting as: ${name}`;
-      captureModal.classList.remove('visible');
+      hideCaptureModal();
+      document.getElementById('capture-open').hidden = true;
       loadStats();
     } catch (err) {
       captureError.textContent = 'Connection error. Is the server running?';
@@ -204,6 +212,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function loadStats() {
     try {
       const res = await fetch(`${API_BASE}/api/stats`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const stats = await res.json();
       statLeads.textContent = stats.totalLeads;
       statMeetings.textContent = stats.booked;
@@ -215,6 +224,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function loadBookings() {
     try {
       const res = await fetch(`${API_BASE}/api/bookings`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const bookings = await res.json();
       bookingsList.innerHTML = '';
       if (bookings.length === 0) {
@@ -244,6 +254,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function loadConfig() {
     try {
       const res = await fetch(`${API_BASE}/api/config`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const config = await res.json();
       agentPrompt.value = config.system_prompt || '';
       calendarLink.value = config.calendar_link || '';
@@ -289,6 +300,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function loadHistoryView() {
     try {
       const res = await fetch(`${API_BASE}/api/appointments/history`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const historyData = await res.json();
       renderHistoryTable(historyData);
     } catch (err) {
@@ -333,6 +345,7 @@ document.addEventListener('DOMContentLoaded', () => {
         ? `${API_BASE}/api/leads`
         : `${API_BASE}/api/leads?status=${currentFilter}`;
       const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       leadsData = await res.json();
       renderLeadsTable(leadsData);
     } catch (err) {
@@ -389,6 +402,7 @@ document.addEventListener('DOMContentLoaded', () => {
         historyRow.classList.remove('hidden');
         try {
           const res = await fetch(`${API_BASE}/api/leads/${id}/history`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const msgs = await res.json();
           panel.innerHTML = msgs.length
             ? msgs.map(m => `<div class="history-msg ${escapeHtml(m.sender)}"><strong>${escapeHtml(m.sender)}:</strong> ${escapeHtml(m.message)}</div>`).join('')
@@ -466,6 +480,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     try {
       const res = await fetch(`${API_BASE}/api/webhooks/events`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const { events, lastReceived } = await res.json();
 
       document.getElementById('webhook-last-received').textContent =
@@ -489,6 +504,8 @@ document.addEventListener('DOMContentLoaded', () => {
       `).join('');
     } catch (err) {
       console.error('Failed to load webhook events:', err);
+      const list = document.getElementById('webhook-events-list');
+      if (list) list.innerHTML = `<p class="empty-state">Unable to load webhook events (${escapeHtml(err.message)}).</p>`;
     }
   }
 
@@ -532,7 +549,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ===== BOOT =====
   async function boot() {
-    showCaptureModal();
     await Promise.all([loadStats(), loadBookings(), loadConfig()]);
   }
 

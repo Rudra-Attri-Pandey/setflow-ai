@@ -8,9 +8,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
+  <style>body:has(#vr-account:not([hidden])) #local-storage-note { display: none !important; }</style>
 </head>
 <body>
-  <div style="background:#fff8e1;color:#5d4037;font-size:12px;padding:6px 12px;display:flex;justify-content:center;align-items:center;gap:8px;border-bottom:1px solid #ffe0b2;text-align:center;" role="note"><span>Demo mode — your data lives in temporary storage and resets when the server restarts or redeploys.</span><button type="button" aria-label="Dismiss" onclick="this.parentElement.style.display='none'" style="background:none;border:none;cursor:pointer;font-size:14px;line-height:1;color:inherit;">×</button></div>
+  <div id="local-storage-note" style="background:#fff8e1;color:#5d4037;font-size:12px;padding:6px 12px;display:flex;justify-content:center;align-items:center;gap:8px;border-bottom:1px solid #ffe0b2;text-align:center;" role="note"><span>Local-only or temporary storage may reset after a server restart or redeploy.</span><button type="button" aria-label="Dismiss" onclick="this.parentElement.style.display='none'" style="background:none;border:none;cursor:pointer;font-size:14px;line-height:1;color:inherit;">×</button></div>
 
   <!-- Email Capture Modal -->
   <div id="capture-modal" class="modal-overlay">
@@ -27,6 +28,7 @@
       </div>
       <p id="capture-error" class="error-msg" style="display:none"></p>
       <button class="btn primary" id="capture-submit">Start Chatting</button>
+      <button class="btn secondary" type="button" id="capture-cancel">Cancel</button>
     </div>
   </div>
 
@@ -58,6 +60,7 @@
 
     <!-- Main Content Area -->
     <main class="main-content">
+      <div id="vr-account" hidden style="text-align:right;margin-bottom:0.75rem"><span role="status"></span> <button type="button" class="btn secondary">Sign out</button></div>
 
       <!-- ===== VIEW: DASHBOARD ===== -->
       <section id="view-dashboard" class="view active-view">
@@ -81,7 +84,8 @@
             <div class="chat-container">
               <div class="chat-messages" id="chat-messages">
                 <div class="message system">
-                  Enter your details to start a conversation about an appointment.
+                  Start a test conversation to try the appointment assistant.
+                  <button type="button" class="btn secondary" id="capture-open">Start test conversation</button>
                 </div>
               </div>
               <div class="chat-input-wrapper">
@@ -244,6 +248,7 @@
                 </label>
               </div>
               <button type="button" class="btn secondary" onclick="alert('Security settings updated!')">Update Security</button>
+              <p class="text-muted" style="font-size:0.8rem;margin-top:0.5rem;">Mock form — security settings are not persisted in this preview.</p>
             </form>
           </div>
 
@@ -265,11 +270,13 @@
   <nav class="mobile-nav">
     <a href="#" data-view="dashboard" class="active"><span class="icon">📊</span><span class="lbl">Dash</span></a>
     <a href="#" data-view="leads"><span class="icon">👥</span><span class="lbl">Leads</span></a>
+    <a href="#" data-view="history"><span class="icon">📜</span><span class="lbl">History</span></a>
     <a href="#" data-view="calendar"><span class="icon">📅</span><span class="lbl">Cal</span></a>
     <a href="#" data-view="ai-config"><span class="icon">🤖</span><span class="lbl">Config</span></a>
     <a href="#" data-view="profile"><span class="icon">👤</span><span class="lbl">Profile</span></a>
   </nav>
 
   <script src="app.js"></script>
+<script src="/auth/account.js" defer></script>
 </body>
 </html>
