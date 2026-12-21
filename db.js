@@ -90,7 +90,11 @@ async function initDb() {
           const have = new Set(rows.map(r => r.key));
           for (const [key, value] of Object.entries(defaults)) {
             if (!have.has(key)) {
-              try { await sbInsert(T.config, { key, value }); } catch (e) {}
+              try {
+                await sbInsert(T.config, { key, value });
+              } catch (e) {
+                console.warn('[DB] Supabase default config seed warning:', key, e.message);
+              }
             }
           }
         } catch (err) {
@@ -156,8 +160,10 @@ async function initDb() {
 
       db.run(`
         CREATE TABLE IF NOT EXISTS config (
-          key TEXT PRIMARY KEY,
-          value TEXT NOT NULL
+          key TEXT NOT NULL,
+          value TEXT NOT NULL,
+          owner_id TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY (owner_id, key)
         )
       `);
 
@@ -167,18 +173,61 @@ async function initDb() {
           event_type TEXT,
           payload TEXT NOT NULL,
           matched_lead_id TEXT,
+          owner_id TEXT,
           received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
       `);
 
-      // Backfill owner_id column for existing databases (no-op if column exists)
-      try { db.run('ALTER TABLE leads ADD COLUMN owner_id TEXT'); } catch {}
-      try { db.run('ALTER TABLE chat_history ADD COLUMN owner_id TEXT'); } catch {}
+      // Backward-compatible schema migrations (checked via PRAGMA so no errors are swallowed)
+      const tableCols = (name) => {
+        const res = db.exec(`PRAGMA table_info(${name})`);
+        if (!res.length) return [];
+        return res[0].values.map(v => ({ name: v[1], pk: v[5] }));
+      };
+      if (!tableCols('leads').some(c => c.name === 'owner_id')) {
+        db.run('ALTER TABLE leads ADD COLUMN owner_id TEXT');
+      }
+      if (!tableCols('chat_history').some(c => c.name === 'owner_id')) {
+        db.run('ALTER TABLE chat_history ADD COLUMN owner_id TEXT');
+      }
+      if (!tableCols('webhook_events').some(c => c.name === 'owner_id')) {
+        db.run('ALTER TABLE webhook_events ADD COLUMN owner_id TEXT');
+      }
+      const configCols = tableCols('config');
+      const configHasOwner = configCols.some(c => c.name === 'owner_id');
+      const configPkCount = configCols.filter(c => c.pk > 0).length;
+      if (!configHasOwner || configPkCount < 2) {
+        db.run('BEGIN TRANSACTION');
+        try {
+          db.run('DROP TABLE IF EXISTS config_new');
+          db.run(`
+            CREATE TABLE config_new (
+              key TEXT NOT NULL,
+              value TEXT NOT NULL,
+              owner_id TEXT NOT NULL DEFAULT '',
+              PRIMARY KEY (owner_id, key)
+            )
+          `);
+          if (configHasOwner) {
+            db.run("INSERT OR REPLACE INTO config_new (key, value, owner_id) SELECT key, value, COALESCE(owner_id, '') FROM config");
+          } else {
+            db.run("INSERT OR REPLACE INTO config_new (key, value, owner_id) SELECT key, value, '' FROM config");
+          }
+          db.run('DROP TABLE config');
+          db.run('ALTER TABLE config_new RENAME TO config');
+          db.run('COMMIT');
+        } catch (migErr) {
+          try { db.run('ROLLBACK'); } catch (rbErr) { console.error('[DB] Rollback error:', rbErr.message); }
+          throw migErr;
+        }
+      }
 
       for (const [key, value] of Object.entries(defaults)) {
         try {
-          db.run('INSERT OR IGNORE INTO config (key, value) VALUES (?, ?)', [key, value]);
-        } catch (e) {}
+          db.run("INSERT OR IGNORE INTO config (owner_id, key, value) VALUES ('', ?, ?)", [key, value]);
+        } catch (e) {
+          console.warn('[DB] Default config seed warning:', key, e.message);
+        }
       }
 
       saveDb();
@@ -194,35 +243,33 @@ async function initDb() {
 
 function getOne(sql, params = []) {
   if (!db) return null;
+  const stmt = db.prepare(sql);
   try {
-    const stmt = db.prepare(sql);
     stmt.bind(params);
-    let result = null;
-    if (stmt.step()) {
-      result = stmt.getAsObject();
-    }
-    stmt.free();
-    return result;
+    return stmt.step() ? stmt.getAsObject() : null;
   } catch (e) {
     console.error('[DB] getOne error:', e.message);
-    return null;
+    throw e;
+  } finally {
+    stmt.free();
   }
 }
 
 function getAll(sql, params = []) {
   if (!db) return [];
+  const stmt = db.prepare(sql);
   try {
-    const stmt = db.prepare(sql);
     stmt.bind(params);
     const results = [];
     while (stmt.step()) {
       results.push(stmt.getAsObject());
     }
-    stmt.free();
     return results;
   } catch (e) {
     console.error('[DB] getAll error:', e.message);
-    return [];
+    throw e;
+  } finally {
+    stmt.free();
   }
 }
 
@@ -241,7 +288,10 @@ module.exports = {
     try {
       db.run('INSERT INTO leads (id, name, email, owner_id) VALUES (?, ?, ?, ?)', [id, name || null, email || null, ownerId || null]);
       saveDb();
-    } catch (e) {}
+    } catch (e) {
+      console.error('[DB] createLead error:', e.message);
+      throw e;
+    }
     return id;
   },
 
@@ -270,7 +320,10 @@ module.exports = {
       const params = ownerId ? [status, id, ownerId] : [status, id];
       db.run(sql, params);
       saveDb();
-    } catch (e) {}
+    } catch (e) {
+      console.error('[DB] updateLeadStatus error:', e.message);
+      throw e;
+    }
   },
 
   async updateLeadInfo(id, { name, email }, ownerId) {
@@ -289,7 +342,10 @@ module.exports = {
       if (name) { db.run(ownerId ? 'UPDATE leads SET name = ? WHERE id = ? AND owner_id = ?' : 'UPDATE leads SET name = ? WHERE id = ?', ownerId ? [name, id, ownerId] : [name, id]); }
       if (email) { db.run(ownerId ? 'UPDATE leads SET email = ? WHERE id = ? AND owner_id = ?' : 'UPDATE leads SET email = ? WHERE id = ?', ownerId ? [email, id, ownerId] : [email, id]); }
       saveDb();
-    } catch (e) {}
+    } catch (e) {
+      console.error('[DB] updateLeadInfo error:', e.message);
+      throw e;
+    }
   },
 
   async getAllLeads(ownerId) {
@@ -311,7 +367,10 @@ module.exports = {
     try {
       db.run('INSERT INTO chat_history (lead_id, sender, message, owner_id) VALUES (?, ?, ?, ?)', [leadId, sender, message, ownerId || null]);
       saveDb();
-    } catch (e) {}
+    } catch (e) {
+      console.error('[DB] addChatMessage error:', e.message);
+      throw e;
+    }
   },
 
   async getChatHistory(leadId, ownerId) {
@@ -326,12 +385,12 @@ module.exports = {
 
   async getConfig(key, ownerId) {
     if (sbConfigured()) {
-      const rows = await sbList(T.config, { filter: { key: `eq.${key}` }, limit: 1 });
+      const filter = ownerId ? { key: `eq.${key}`, owner_id: `eq.${ownerId}` } : { key: `eq.${key}` };
+      const rows = await sbList(T.config, { filter, limit: 1 });
       return readConfigValue(key, rows[0]?.value ?? (require('./firebase-auth').enabled ? defaults[key] ?? null : null));
     }
-    const sql = ownerId ? 'SELECT value FROM config WHERE key = ? AND owner_id = ?' : 'SELECT value FROM config WHERE key = ?';
-    const params = ownerId ? [key, ownerId] : [key];
-    const row = getOne(sql, params);
+    const scope = ownerId || '';
+    const row = getOne('SELECT value FROM config WHERE owner_id = ? AND key = ?', [scope, key]);
     return readConfigValue(key, row?.value ?? null);
   },
 
@@ -340,19 +399,21 @@ module.exports = {
       const filter = ownerId ? { key: `eq.${key}`, owner_id: `eq.${ownerId}` } : { key: `eq.${key}` };
       const rows = await sbList(T.config, { filter, limit: 1 });
       if (rows[0]) {
-        await sbRequest(T.config, { method: 'PATCH', params: { key: `eq.${key}` }, body: { value } });
+        await sbRequest(T.config, { method: 'PATCH', params: filter, body: { value } });
       } else {
         await sbInsert(T.config, { key, value, ...(firebaseAuth.enabled ? { owner_id: ownerId || null } : {}) });
       }
       return;
     }
     if (!db) return;
+    const scope = ownerId || '';
     try {
-      const sql = ownerId ? 'INSERT OR REPLACE INTO config (key, value, owner_id) VALUES (?, ?, ?)' : 'INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)';
-      const params = ownerId ? [key, value, ownerId] : [key, value];
-      db.run(sql, params);
+      db.run('INSERT OR REPLACE INTO config (owner_id, key, value) VALUES (?, ?, ?)', [scope, key, value]);
       saveDb();
-    } catch (e) {}
+    } catch (e) {
+      console.error('[DB] setConfig error:', e.message);
+      throw e;
+    }
   },
 
   async getAllConfig(ownerId) {
@@ -361,7 +422,8 @@ module.exports = {
       const rows = await sbList(T.config, { filter });
       return {...(require('./firebase-auth').enabled?defaults:{}),...Object.fromEntries(rows.map(r => [r.key,readConfigValue(r.key,r.value)]))};
     }
-    const rows = ownerId ? getAll('SELECT * FROM config WHERE owner_id = ?', [ownerId]) : getAll('SELECT * FROM config');
+    const scope = ownerId || '';
+    const rows = getAll('SELECT key, value FROM config WHERE owner_id = ?', [scope]);
     return Object.fromEntries(rows.map(r => [r.key, readConfigValue(r.key, r.value)]));
   },
 
@@ -401,7 +463,7 @@ module.exports = {
   async deleteLead(id, ownerId) {
     if (sbConfigured()) {
       const params = ownerId ? { id: `eq.${id}`, owner_id: `eq.${ownerId}` } : { id: `eq.${id}` };
-      const chatParams = firebaseAuth.enabled ? { lead_id: `eq.${id}`, ...(ownerId ? { owner_id: `eq.${ownerId}` } : {}) } : { lead_id: `eq.${id}` };
+      const chatParams = ownerId ? { lead_id: `eq.${id}`, owner_id: `eq.${ownerId}` } : { lead_id: `eq.${id}` };
       await sbRequest(T.chat, { method: 'DELETE', params: chatParams });
       await sbRequest(T.leads, { method: 'DELETE', params });
       return;
@@ -413,7 +475,10 @@ module.exports = {
       db.run(sql, params);
       db.run(ownerId ? 'DELETE FROM leads WHERE id = ? AND owner_id = ?' : 'DELETE FROM leads WHERE id = ?', ownerId ? [id, ownerId] : [id]);
       saveDb();
-    } catch (e) {}
+    } catch (e) {
+      console.error('[DB] deleteLead error:', e.message);
+      throw e;
+    }
   },
 
   async getLeadsByStatus(status, ownerId) {
@@ -426,39 +491,52 @@ module.exports = {
     return getAll(sql, params);
   },
 
-  async insertWebhookEvent(eventType, payloadStr, matchedLeadId) {
+  async insertWebhookEvent(eventType, payloadStr, matchedLeadId, ownerId) {
     if (sbConfigured()) {
       // payload is jsonb: store the JSON object itself (parse legacy stringified payloads)
       await sbInsert(T.webhooks, {
         event_type: eventType,
         payload: maybeParseJson(payloadStr),
         matched_lead_id: matchedLeadId || null,
-        ...(firebaseAuth.enabled ? { owner_id: null } : {})
+        ...(firebaseAuth.enabled ? { owner_id: ownerId || null } : {})
       });
       return;
     }
     if (!db) return;
     try {
-      db.run('INSERT INTO webhook_events (event_type, payload, matched_lead_id) VALUES (?, ?, ?)',
-        [eventType, payloadStr, matchedLeadId]);
+      db.run('INSERT INTO webhook_events (event_type, payload, matched_lead_id, owner_id) VALUES (?, ?, ?, ?)',
+        [eventType, payloadStr, matchedLeadId || null, ownerId || null]);
       saveDb();
-    } catch (e) {}
+    } catch (e) {
+      console.error('[DB] insertWebhookEvent error:', e.message);
+      throw e;
+    }
   },
 
-  async getRecentWebhookEvents(limit = 20) {
+  async getRecentWebhookEvents(limit = 20, ownerId) {
     if (sbConfigured()) {
-      const rows = await sbList(T.webhooks, { order: 'received_at.desc,id.asc', limit });
+      const filter = ownerId ? { owner_id: `eq.${ownerId}` } : {};
+      const rows = await sbList(T.webhooks, { filter, order: 'received_at.desc,id.asc', limit });
       return rows.map(r => ({ ...r, payload: maybeParseJson(r.payload) }));
     }
-    return getAll('SELECT * FROM webhook_events ORDER BY received_at DESC LIMIT ?', [limit]);
+    const sql = ownerId
+      ? 'SELECT * FROM webhook_events WHERE owner_id = ? ORDER BY received_at DESC LIMIT ?'
+      : 'SELECT * FROM webhook_events ORDER BY received_at DESC LIMIT ?';
+    const params = ownerId ? [ownerId, limit] : [limit];
+    return getAll(sql, params);
   },
 
-  async getLastWebhookTimestamp() {
+  async getLastWebhookTimestamp(ownerId) {
     if (sbConfigured()) {
-      const rows = await sbList(T.webhooks, { order: 'received_at.desc,id.asc', limit: 1 });
+      const filter = ownerId ? { owner_id: `eq.${ownerId}` } : {};
+      const rows = await sbList(T.webhooks, { filter, order: 'received_at.desc,id.asc', limit: 1 });
       return rows[0] ? rows[0].received_at : null;
     }
-    const row = getOne('SELECT received_at FROM webhook_events ORDER BY received_at DESC LIMIT 1');
+    const sql = ownerId
+      ? 'SELECT received_at FROM webhook_events WHERE owner_id = ? ORDER BY received_at DESC LIMIT 1'
+      : 'SELECT received_at FROM webhook_events ORDER BY received_at DESC LIMIT 1';
+    const params = ownerId ? [ownerId] : [];
+    const row = getOne(sql, params);
     return row ? row.received_at : null;
   },
 
@@ -475,7 +553,10 @@ module.exports = {
         [id, name, email.toLowerCase(), passwordHash]
       );
       saveDb();
-    } catch (e) {}
+    } catch (e) {
+      console.error('[DB] createUser error:', e.message);
+      throw e;
+    }
     return { id, name, email: email.toLowerCase() };
   },
 

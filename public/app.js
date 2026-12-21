@@ -504,6 +504,8 @@ document.addEventListener('DOMContentLoaded', () => {
       `).join('');
     } catch (err) {
       console.error('Failed to load webhook events:', err);
+      const list = document.getElementById('webhook-events-list');
+      if (list) list.innerHTML = `<p class="empty-state">Unable to load webhook events (${escapeHtml(err.message)}).</p>`;
     }
   }
 

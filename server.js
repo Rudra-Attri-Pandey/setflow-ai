@@ -238,9 +238,9 @@ app.post('/api/chat', (req, res, next) => {
   await db.addChatMessage(leadId, 'user', message, ownerId);
 
   const history = await db.getChatHistory(leadId, ownerId);
-  const systemPrompt = await db.getConfig('system_prompt');
-  const calendarLink = await db.getConfig('calendar_link');
-  const companyName = await db.getConfig('company_name');
+  const systemPrompt = await db.getConfig('system_prompt', ownerId);
+  const calendarLink = await db.getConfig('calendar_link', ownerId);
+  const companyName = await db.getConfig('company_name', ownerId);
 
   const fullSystemPrompt = `${systemPrompt}\n\nCalendar booking link: ${calendarLink}\nCompany: ${companyName}\n\nCurrent lead status: ${lead.status}`;
 
@@ -381,6 +381,15 @@ app.get('/api/stats', requireAuth, aw(async (req, res) => {
 app.get('/api/bookings', requireAuth, aw(async (req, res) => {
   const ownerId = firebaseAuth.enabled ? req.user.id : null;
   res.json(await db.getRecentBookings(10, ownerId));
+}));
+
+app.get('/api/webhooks/events', requireAuth, aw(async (req, res) => {
+  const ownerId = firebaseAuth.enabled ? req.user.id : null;
+  const [events, lastReceived] = await Promise.all([
+    db.getRecentWebhookEvents(20, ownerId),
+    db.getLastWebhookTimestamp(ownerId)
+  ]);
+  res.json({ events, lastReceived });
 }));
 
 app.get('/api/config', requireAuth, aw(async (req, res) => {

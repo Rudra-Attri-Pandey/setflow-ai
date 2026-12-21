@@ -1,6 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const tempDbPath = path.join(os.tmpdir(), `setflow-api-test-${process.pid}-${Date.now()}.db`);
+process.env.DATABASE_PATH = tempDbPath;
 process.env.NODE_ENV = 'production';
 process.env.JWT_SECRET = 'local-test-only-not-a-production-secret';
 process.env.ADMIN_PASSWORD = 'local-test-only';
@@ -26,8 +31,14 @@ test('HTTP validation and application startup', async () => {
     assert.equal(response.headers.get('x-powered-by'), null);
     const unauthenticated = await fetch(base + '/api/auth/me');
     assert.equal(unauthenticated.status, 401);
+    const webhooksUnauth = await fetch(base + '/api/webhooks/events');
+    assert.equal(webhooksUnauth.status, 401);
 
-  } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    try { fs.unlinkSync(tempDbPath); } catch (_) {}
+  }
 });
 
 
