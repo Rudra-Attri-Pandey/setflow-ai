@@ -6,10 +6,11 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    permissions:
-      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,17 +30,3 @@ jobs:
       - name: Run security audit
         run: npm audit --audit-level=high
 
-  vercel-preview:
-    needs: test
-    if: github.repository_owner == 'Rudra-Attri-Pandey' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Vercel CLI
-        run: npm install -g vercel@latest
-
-      - name: Deploy preview
-        run: vercel deploy --prod=false
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
